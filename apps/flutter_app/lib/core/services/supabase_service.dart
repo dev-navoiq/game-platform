@@ -19,13 +19,17 @@ class GameStateSubscription {
   GameStateSubscription.inert() : _disposed = true;
   bool _disposed = false;
   StreamSubscription<dynamic>? _sub;
+  StreamSubscription<dynamic>? _handsSub;
   Timer? _reconnectTimer;
+  Timer? _handsRefetchTimer;
   Timer? _watchdog;
 
   void cancel() {
     _disposed = true;
     _sub?.cancel();
+    _handsSub?.cancel();
     _reconnectTimer?.cancel();
+    _handsRefetchTimer?.cancel();
     _watchdog?.cancel();
   }
 }
@@ -320,6 +324,82 @@ class SupabaseService {
     final handle = GameStateSubscription._();
     var attempt = 0;
 
+    // ── Private-hand merge (C5/#273) ────────────────────────────────────
+    // game_states.state_data is the PUBLIC projection (hands empty, counts
+    // only). Each player's own cards — and the bots', when this client is
+    // the host — arrive as player_hands rows (RLS decides which rows we can
+    // see). We cache both sides and hand the game provider a merged row.
+    Map<String, dynamic>? publicRow;
+    final handsByPlayer = <String, dynamic>{};
+    final roundByPlayer = <String, int>{};
+    var handsRefetchesLeft = 0;
+
+    void emitMerged() {
+      final row = publicRow;
+      if (row == null || handle._disposed) return;
+      final stateData = row['state_data'];
+      if (stateData is! Map) {
+        onUpdate(row);
+        return;
+      }
+      final mergedState = Map<String, dynamic>.from(stateData);
+      final publicHands = mergedState['hands'];
+      mergedState['hands'] = {
+        if (publicHands is Map) ...publicHands,
+        ...handsByPlayer,
+      };
+      onUpdate({...row, 'state_data': mergedState});
+    }
+
+    void applyHandRows(List<dynamic> rows) {
+      for (final r in rows) {
+        if (r is! Map) continue;
+        final pid = r['user_id'] as String?;
+        if (pid == null) continue;
+        final round = (r['round'] as int?) ?? 1;
+        // A hand row can arrive out of order — never let an older deal
+        // overwrite a newer one.
+        if ((roundByPlayer[pid] ?? 0) > round) continue;
+        handsByPlayer[pid] = r['hand'];
+        roundByPlayer[pid] = round;
+      }
+    }
+
+    Future<void> fetchHands() async {
+      try {
+        final rows = await _client
+            .from('player_hands')
+            .select('user_id, hand, round')
+            .eq('room_id', roomId);
+        if (!handle._disposed) {
+          applyHandRows(rows);
+          emitMerged();
+        }
+      } catch (_) {/* transient — watchdog retries */}
+    }
+
+    // At a new deal the public row (round N+1) can land a beat before the
+    // hand rows: rather than show last round's cards, refetch briefly.
+    void checkHandFreshness() {
+      final stateRound = publicRow?['round'] as int?;
+      if (stateRound == null || handsByPlayer.isEmpty) return;
+      final stale =
+          roundByPlayer.values.any((r) => r < stateRound);
+      if (!stale) {
+        handsRefetchesLeft = 0;
+        return;
+      }
+      if (handle._handsRefetchTimer != null) return;
+      if (handsRefetchesLeft <= 0) handsRefetchesLeft = 4;
+      handle._handsRefetchTimer =
+          Timer(const Duration(milliseconds: 350), () {
+        handle._handsRefetchTimer = null;
+        handsRefetchesLeft--;
+        if (handle._disposed || handsRefetchesLeft < 0) return;
+        fetchHands().then((_) => checkHandFreshness());
+      });
+    }
+
     // One-shot catch-up read. Run on every (re)connect and by the watchdog:
     // realtime rows missed while the socket was down are unrecoverable from
     // the stream itself, so the current row is the source of truth.
@@ -332,11 +412,14 @@ class SupabaseService {
             .limit(1);
         if (!handle._disposed && rows.isNotEmpty) {
           onHealth?.call(true);
-          onUpdate(rows.first);
+          publicRow = Map<String, dynamic>.from(rows.first);
+          emitMerged();
+          checkHandFreshness();
         }
       } catch (_) {
         // Transient REST failure — the watchdog will try again.
       }
+      await fetchHands();
     }
 
     late void Function() connect;
@@ -365,13 +448,33 @@ class SupabaseService {
             (data) {
               attempt = 0;
               onHealth?.call(true);
-              if (data.isNotEmpty) onUpdate(data.first);
+              if (data.isNotEmpty) {
+                publicRow = Map<String, dynamic>.from(data.first);
+                emitMerged();
+                checkHandFreshness();
+              }
             },
             // A dead channel used to end the stream silently and the table
             // froze until re-login (#180). Any error/close now reconnects
             // with backoff and catches up via REST.
             onError: (_) => scheduleReconnect(),
             onDone: scheduleReconnect,
+            cancelOnError: false,
+          );
+
+      // Own-hand (and host: bot-hand) delivery. Errors here are non-fatal:
+      // the watchdog's fetchHands keeps the cards fresh over REST.
+      handle._handsSub?.cancel();
+      handle._handsSub = _client
+          .from('player_hands')
+          .stream(primaryKey: ['room_id', 'user_id'])
+          .eq('room_id', roomId)
+          .listen(
+            (rows) {
+              applyHandRows(rows);
+              emitMerged();
+            },
+            onError: (_) {/* fetchHands covers it */},
             cancelOnError: false,
           );
     };

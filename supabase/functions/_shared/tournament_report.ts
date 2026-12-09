@@ -4,6 +4,7 @@ import { sendPush } from './push.ts';
 import { getEconomyConfig } from './rewards.ts';
 import { computeOutcomes } from './game_outcome.ts';
 import { buildInitialState, initialDbPhase } from './game_setup.ts';
+import { splitState, writeHandRows } from './redact.ts';
 import {
   generateSingleElimination,
   generateRoundRobin,
@@ -400,12 +401,17 @@ export async function startTournamentMatch(
   // Build the authoritative initial state and create the game_states row.
   const dealerIndex = crypto.getRandomValues(new Uint8Array(1))[0] % seatOrder.length;
   const state = buildInitialState(tournament.game_type, seatOrder, dealerIndex, socialMode, gameConfig);
+  // C5 (#273): public projection in state_data, full state in the
+  // column-revoked private_state, own cards via player_hands.
+  const { publicState, hands } = splitState(state);
   await admin.from('game_states').insert({
     room_id: newRoom.id,
     phase: initialDbPhase(state),
-    state_data: state,
+    state_data: publicState,
+    private_state: state,
     round: 1,
   });
+  await writeHandRows(admin, newRoom.id, hands, [], 1);
 
   // Presence
   for (const pid of seatOrder) {
@@ -1026,15 +1032,24 @@ export async function forfeitTournamentMatch(
   if (match.room_id) {
     const { data: gs } = await admin
       .from('game_states')
-      .select('id, state_data')
+      .select('id, state_data, private_state')
       .eq('room_id', match.room_id)
       .maybeSingle();
     const sd = (gs?.state_data ?? null) as Record<string, unknown> | null;
     if (gs && sd && sd.phase !== 'gameEnd') {
+      // state_data is already the public projection — patching phase into it
+      // leaks nothing; mirror the transition into private_state (#273).
+      const ended = {
+        ...sd,
+        phase: 'gameEnd',
+        forfeit: { forfeited_by: forfeitingUserId, winner_id: winnerId },
+      };
       await admin.from('game_states').update({
         phase: 'complete',
-        state_data: {
-          ...sd,
+        state_data: ended,
+        private_state: {
+          ...((gs as Record<string, unknown>).private_state as
+            Record<string, unknown> ?? sd),
           phase: 'gameEnd',
           forfeit: { forfeited_by: forfeitingUserId, winner_id: winnerId },
         },

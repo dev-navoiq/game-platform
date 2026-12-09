@@ -76,6 +76,14 @@ serve(async (req) => {
           })
           .eq('id', room.id);
 
+        // C5 (#273): the substitute bot made this hand row host-readable;
+        // the human is back, so it's theirs alone again.
+        await admin
+          .from('player_hands')
+          .update({ is_bot: false })
+          .eq('room_id', room.id)
+          .eq('user_id', user.id);
+
         // Reflect the rejoin in profile activity so the home screen "Resume
         // Game" card disappears.
         await admin

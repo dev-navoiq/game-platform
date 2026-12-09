@@ -80,14 +80,9 @@ class _TwentyNineGameScreenState extends ConsumerState<TwentyNineGameScreen> {
 
   /// Snapshot of the previous trick + a derived winner id, so TrickZone can
   /// fire its collect animation when a trick completes.
-  Map<int, int> _prevTricksWon = const {};
-  List<TrickCard> _prevTrick = const [];
-  /// Per-player card lists from the previous state. Used to detect which
-  /// card the player just played when the engine collapses "play 4th card"
-  /// and "clear trick" into a single state update — without this we only
-  /// have the 3-card `_prevTrick` and the 4th card never appears in the
-  /// held trick.
-  Map<String, List<PlayingCard>> _prevHandsCards = const {};
+  /// turnNumber of the last lastCompletedTrick we displayed (#273).
+  /// -1 = no state seen yet.
+  int _lastHeldTrickTurn = -1;
   String? _lastTrickWinnerId;
   Timer? _winnerClearTimer;
   // Trick-winner celebration (pulse ring + jump) is delayed until AFTER
@@ -379,90 +374,29 @@ class _TwentyNineGameScreenState extends ConsumerState<TwentyNineGameScreen> {
   }
 
   void _detectTrickWinner(TwentyNineState state) {
-    final prevTrick = _prevTrick;
-    final prevTricks = _prevTricksWon;
-    final prevHands = _prevHandsCards;
-    _prevTrick = state.currentTrick;
-    _prevTricksWon = state.tricksWon;
-    _prevHandsCards = {
-      for (final entry in state.hands.entries)
-        entry.key: List<PlayingCard>.from(entry.value.cards),
-    };
-
-    final isCleared = state.currentTrick.isEmpty;
-    final playerCount = state.playerOrder.length;
-    final wasFull = prevTrick.length == playerCount;
-    final wasNearlyFull = prevTrick.length == playerCount - 1;
-    if (!isCleared) return;
-    if (!wasFull && !wasNearlyFull) return;
-
-    // Build the full trick. When `wasFull`, prevTrick already has all cards.
-    // When `wasNearlyFull`, reconstruct the missing card via hand-diff: the
-    // engine collapses the play-4th + clear-trick into one state update, so
-    // the 4th card never landed in prevTrick. We find it by looking for the
-    // player whose hand shrank by 1 between states and identifying which card
-    // is missing from their new hand.
-    List<TrickCard> fullTrick;
-    if (wasFull) {
-      fullTrick = prevTrick;
-    } else {
-      String? playerWhoPlayed;
-      PlayingCard? fourthCard;
-      for (final pid in state.playerOrder) {
-        final prevCards = prevHands[pid] ?? const <PlayingCard>[];
-        final currCards = state.hands[pid]?.cards ?? const <PlayingCard>[];
-        if (prevCards.length - currCards.length != 1) continue;
-        final currSet = currCards.toSet();
-        final missing = prevCards.where((c) => !currSet.contains(c)).toList();
-        if (missing.length == 1) {
-          playerWhoPlayed = pid;
-          fourthCard = missing.first;
-          break;
-        }
-      }
-      if (playerWhoPlayed == null || fourthCard == null) return;
-      final seatIndex = state.playerOrder.indexOf(playerWhoPlayed);
-      fullTrick = [
-        ...prevTrick,
-        TrickCard(
-          playerId: playerWhoPlayed,
-          card: fourthCard,
-          seatIndex: seatIndex,
-        ),
-      ];
+    // The engines report the finished trick in the state itself (#273) —
+    // keyed by turnNumber so each completion renders exactly once, with no
+    // hand-diff reconstruction (hands are redacted server-side now). The
+    // first state after mount only seeds the cursor so a rejoin never
+    // replays a trick that finished while we were away.
+    final completed = state.lastCompletedTrick;
+    if (_lastHeldTrickTurn == -1) {
+      _lastHeldTrickTurn = completed?.turnNumber ?? 0;
+      return;
     }
-
-    int? winnerTeam;
-    for (final entry in state.tricksWon.entries) {
-      final before = prevTricks[entry.key] ?? 0;
-      if (entry.value > before) {
-        winnerTeam = entry.key;
-        break;
-      }
+    if (completed == null || completed.turnNumber <= _lastHeldTrickTurn) {
+      return;
     }
-    if (winnerTeam == null) return;
+    _lastHeldTrickTurn = completed.turnNumber;
 
-    // Find the specific player who won the trick — not just any teammate.
-    // The previous code picked the first member of the winning team in
-    // fullTrick iteration order, which credited the wrong player whenever
-    // the actual winner was the partner. We replicate the trick-winner
-    // rule here: highest trump if any was played, else highest card in
-    // the lead suit.
-    final winnerId = _determineTrickWinnerId(fullTrick, state.trumpSuit);
-    if (winnerId == null) return;
-    // Sanity guard: if the engine's tricksWon delta points at a different
-    // team than the card-rule winner, the engine is the source of truth
-    // (it knows about partnered tricks etc.). Bail rather than pulse the
-    // wrong seat.
-    if (state.teamForPlayer(winnerId) != winnerTeam) return;
+    final fullTrick = completed.cards;
+    final winnerId = completed.winnerId;
+    if (fullTrick.isEmpty) return;
 
     // Update synchronously — we're in build but these private fields are
     // read later in the same build pass (the TrickZone construction below
-    // uses _heldTrickForCollect). The postFrame-+-setState dance the old
-    // code used cost one extra empty frame between "engine cleared the
-    // trick" and "screen showed the reconstructed held trick" — visible to
-    // the user as the cards flashing out before reappearing. The clear
-    // timer still uses setState because it fires later, outside build.
+    // uses _heldTrickForCollect). The clear timer still uses setState
+    // because it fires later, outside build.
     _lastTrickWinnerId = winnerId;
     _heldTrickForCollect = fullTrick;
     // Reset any prior celebration so the previous winner doesn't keep
@@ -498,53 +432,6 @@ class _TwentyNineGameScreenState extends ConsumerState<TwentyNineGameScreen> {
 
   List<TrickCard>? _heldTrickForCollect;
 
-  /// Determine which player won a completed trick. Mirrors the server-side
-  /// `determineTrickWinner` in `_shared/game_rules/twenty_nine.ts`:
-  ///   • If trump is set, highest trump wins.
-  ///   • Otherwise, highest card in the lead suit wins.
-  ///
-  /// Returns the winning player's id, or null on an empty trick. We keep
-  /// this local instead of importing from the engine package so the screen
-  /// doesn't pull a dependency just for the celebration label — the rule
-  /// is small and stable.
-  String? _determineTrickWinnerId(List<TrickCard> trick, Suit? trumpSuit) {
-    if (trick.isEmpty) return null;
-    final leadSuit = trick.first.card.suit;
-    TrickCard winner = trick.first;
-
-    for (var i = 1; i < trick.length; i++) {
-      final cur = trick[i];
-
-      if (trumpSuit != null) {
-        final curIsTrump = cur.card.suit == trumpSuit;
-        final winIsTrump = winner.card.suit == trumpSuit;
-        if (curIsTrump && !winIsTrump) {
-          winner = cur;
-          continue;
-        }
-        if (winIsTrump && !curIsTrump) continue;
-        if (curIsTrump && winIsTrump) {
-          if (TwentyNineConfig.cardStrength(cur.card) >
-              TwentyNineConfig.cardStrength(winner.card)) {
-            winner = cur;
-          }
-          continue;
-        }
-      }
-
-      // Neither trump: only lead-suit cards can beat the current winner.
-      if (cur.card.suit != leadSuit) continue;
-      if (winner.card.suit != leadSuit) {
-        winner = cur;
-        continue;
-      }
-      if (TwentyNineConfig.cardStrength(cur.card) >
-          TwentyNineConfig.cardStrength(winner.card)) {
-        winner = cur;
-      }
-    }
-    return winner.playerId;
-  }
 
   Set<PlayingCard> _legalCardsFor(String playerId) {
     final state = widget.state;

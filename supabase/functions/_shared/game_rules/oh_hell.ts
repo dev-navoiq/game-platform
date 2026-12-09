@@ -16,6 +16,13 @@ interface OhHellState {
   dealerIndex: number;
   hands: Record<string, Card[]>;
   currentTrick: Array<{ playerId: string; card: Card; seatIndex: number }>;
+  // Set at every trick completion (and kept through roundEnd) so clients can
+  // show the held trick without reconstructing it from hand diffs (#273).
+  lastCompletedTrick?: {
+    cards: Array<{ playerId: string; card: Card; seatIndex: number }>;
+    winnerId: string;
+    turnNumber: number;
+  };
   cardsThisRound: number;
   roundSequenceIndex: number;
   totalRounds: number;
@@ -261,13 +268,22 @@ function completeTrick(
   const totalTricksPlayed = Object.values(newTricksWon).reduce((a, b) => a + b, 0);
 
   if (totalTricksPlayed === state.cardsThisRound) {
-    return completeRound(state, hands, newTricksWon);
+    return completeRound(state, hands, newTricksWon, {
+      cards: trick,
+      winnerId,
+      turnNumber: state.turnNumber + 1,
+    });
   }
 
   return {
     ...state,
     hands,
     currentTrick: [],
+    lastCompletedTrick: {
+      cards: trick,
+      winnerId,
+      turnNumber: state.turnNumber + 1,
+    },
     tricksWon: newTricksWon,
     currentPlayerId: winnerId,
     turnNumber: state.turnNumber + 1,
@@ -278,6 +294,7 @@ function completeRound(
   state: OhHellState,
   hands: Record<string, Card[]>,
   tricksWon: Record<string, number>,
+  lastCompletedTrick?: OhHellState['lastCompletedTrick'],
 ): OhHellState {
   // Score: exact bid = 10 + 11*bid, else 0. Capture this round's points map
   // separately so the client scoreboard can show per-round columns.
@@ -304,6 +321,7 @@ function completeRound(
     phase: gameOver ? 'gameEnd' : 'roundEnd',
     hands,
     currentTrick: [],
+    lastCompletedTrick: lastCompletedTrick ?? state.lastCompletedTrick,
     tricksWon,
     scores: newScores,
     roundHistory: newHistory,

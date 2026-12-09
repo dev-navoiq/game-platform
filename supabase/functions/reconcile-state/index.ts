@@ -2,6 +2,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { handleCors } from '../_shared/cors.ts';
 import { getSupabaseClient, getSupabaseAdmin } from '../_shared/supabase.ts';
 import { requireAuth, jsonResponse, errorResponse } from '../_shared/validation.ts';
+import { redactForViewer } from '../_shared/redact.ts';
 
 interface ReconcileRequest {
   room_id: string;
@@ -59,15 +60,25 @@ serve(async (req) => {
     // ── Fetch room info ───────────────────────────────────────────────────
     const { data: room } = await admin
       .from('game_rooms')
-      .select('game_type, status, social_mode')
+      .select('game_type, status, social_mode, config, created_by, current_host_id')
       .eq('id', body.room_id)
       .single();
 
-    // ── If spectator, redact hidden info (e.g., other players' hands) ────
-    let stateData = gameState.state_data;
-    if (player.is_spectator) {
-      stateData = redactForSpectator(stateData as Record<string, unknown>);
-    }
+    // ── Redact for the viewer (C5/#273): own hand + bot hands for the host;
+    // spectators get counts only. Pre-cutover rows keep everything in
+    // state_data, so fall back to it as the full state.
+    const fullState = (gameState.private_state ??
+      gameState.state_data) as Record<string, unknown>;
+    const bots: { id: string }[] =
+      (room?.config as Record<string, unknown>)?.bots as { id: string }[] ?? [];
+    const isHost =
+      user.id === ((room?.current_host_id as string | null) ?? room?.created_by);
+    const stateData = player.is_spectator
+      ? redactForViewer(fullState, '__spectator__', { isHost: false, botIds: [] })
+      : redactForViewer(fullState, user.id, {
+          isHost,
+          botIds: bots.map((b) => b.id),
+        });
 
     return jsonResponse({
       state_data: stateData,
@@ -85,30 +96,3 @@ serve(async (req) => {
   }
 });
 
-/**
- * Redact hidden information from state for spectators.
- * Removes player hands to prevent cheating.
- */
-function redactForSpectator(
-  stateData: Record<string, unknown>,
-): Record<string, unknown> {
-  const redacted = { ...stateData };
-
-  // Replace hands with card counts only
-  if (redacted.hands && typeof redacted.hands === 'object') {
-    const hands = redacted.hands as Record<string, unknown[]>;
-    const cardCounts: Record<string, number> = {};
-    for (const [pid, hand] of Object.entries(hands)) {
-      cardCounts[pid] = Array.isArray(hand) ? hand.length : 0;
-    }
-    redacted.hands = undefined;
-    redacted.handCounts = cardCounts;
-  }
-
-  // Remove trump suit if not revealed (Twenty-Nine specific)
-  if (redacted.trumpSuit && !redacted.trumpRevealed) {
-    redacted.trumpSuit = 'hidden';
-  }
-
-  return redacted;
-}

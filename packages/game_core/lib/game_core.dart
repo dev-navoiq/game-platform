@@ -6,6 +6,7 @@ export 'src/cards/playing_card.dart'; // PlayingCard, Suit, Rank
 export 'src/cards/deck.dart'; // Deck
 export 'src/cards/hand.dart'; // Hand
 export 'src/cards/trick_card.dart'; // TrickCard
+export 'src/cards/completed_trick.dart'; // CompletedTrick
 
 // ── Board ───────────────────────────────────────────────────────────────────
 export 'src/board/board_position.dart'; // BoardPosition

@@ -3,6 +3,7 @@ import { handleCors } from '../_shared/cors.ts';
 import { getSupabaseClient, getSupabaseAdmin } from '../_shared/supabase.ts';
 import { requireAuth, jsonResponse, errorResponse } from '../_shared/validation.ts';
 import { startRoomSession } from '../_shared/room_start.ts';
+import { redactForViewer } from '../_shared/redact.ts';
 
 interface StartGameRequest {
   room_id: string;
@@ -46,9 +47,16 @@ serve(async (req) => {
       return errorResponse(result.error, status, result.error_code);
     }
 
+    // C5 (#273): the response goes to the host — their own hand plus the
+    // bots' (the host's client drives bot turns), never other humans' cards.
+    const bots: { id: string }[] =
+      (room.config as Record<string, unknown>)?.bots as { id: string }[] ?? [];
     return jsonResponse({
       game_type: room.game_type,
-      state: result.state,
+      state: redactForViewer(result.state, user.id, {
+        isHost: true,
+        botIds: bots.map((b) => b.id),
+      }),
       phase: result.phase,
       round: 1,
     });

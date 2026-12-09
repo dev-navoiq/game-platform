@@ -32,6 +32,13 @@ interface TwentyNineState {
   dealerIndex: number;
   hands: Record<string, Card[]>;
   currentTrick: Array<{ playerId: string; card: Card; seatIndex: number }>;
+  // Set at every trick completion so clients can show the held trick without
+  // reconstructing it from hand diffs (#273).
+  lastCompletedTrick?: {
+    cards: Array<{ playerId: string; card: Card; seatIndex: number }>;
+    winnerId: string;
+    turnNumber: number;
+  };
   trumpSuit: string | null;
   trumpRevealed: boolean;
   trumpSelector: string | null;
@@ -647,15 +654,23 @@ function completeTrick(
 
   const totalTricks = Object.values(newTricksWon).reduce((a, b) => a + b, 0);
 
+  const lastCompletedTrick = {
+    cards: trick,
+    winnerId,
+    turnNumber: state.turnNumber + 1,
+  };
+
   // All 8 tricks played → round over
   if (totalTricks === 8) {
-    return completeRound(state, hands, newTricksWon, newTeamPoints);
+    return completeRound(
+      { ...state, lastCompletedTrick }, hands, newTricksWon, newTeamPoints);
   }
 
   return {
     ...state,
     hands,
     currentTrick: [],
+    lastCompletedTrick,
     tricksWon: newTricksWon,
     teamPoints: newTeamPoints,
     currentPlayerId: winnerId,

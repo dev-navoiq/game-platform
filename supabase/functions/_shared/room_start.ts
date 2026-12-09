@@ -1,6 +1,7 @@
 import { GameType } from './types.ts';
 import { buildInitialState, initialDbPhase } from './game_setup.ts';
 import { getSupabaseAdmin } from './supabase.ts';
+import { splitState, writeHandRows } from './redact.ts';
 
 type Admin = ReturnType<typeof getSupabaseAdmin>;
 
@@ -60,19 +61,25 @@ export async function startRoomSession(
     .eq('id', room.id);
   if (roomUpdateErr) throw roomUpdateErr;
 
+  // C5 (#273): hands never reach the world-readable state_data — the full
+  // state lives in the column-revoked private_state, the public projection in
+  // state_data, and each player's cards in their own player_hands row.
+  const { publicState, hands } = splitState(stateData);
   const { data: updatedState, error: stateErr } = await admin
     .from('game_states')
     .update({
       phase: dbPhase,
-      state_data: stateData,
+      state_data: publicState,
+      private_state: stateData,
       round: 1,
     })
     .eq('room_id', room.id)
-    .select();
+    .select('id');
   if (stateErr) throw stateErr;
   if (!updatedState || updatedState.length === 0) {
     return { error: 'Game state not found for room', error_code: 'STATE_NOT_FOUND' };
   }
+  await writeHandRows(admin, room.id, hands, bots.map((b) => b.id), 1);
 
   for (const pid of playerIds) {
     await admin
