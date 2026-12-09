@@ -654,10 +654,19 @@ class TwentyNineRules extends GameRules<TwentyNineState, TwentyNineMove> {
       },
     ));
 
+    // Mirrors the server engine (#273): the finished trick travels in the
+    // state so the held-trick display never reconstructs it from hand diffs.
+    final completed = CompletedTrick(
+      cards: trick,
+      winnerId: winnerId,
+      turnNumber: state.turnNumber + 1,
+    );
+
     // Check if all 8 tricks have been played.
     final totalTricks = newTricksWon.values.fold<int>(0, (a, b) => a + b);
     if (totalTricks == 8) {
-      return _completeRound(state, hands, newTricksWon, newTeamPoints, events);
+      return _completeRound(state.copyWith(lastCompletedTrick: completed),
+          hands, newTricksWon, newTeamPoints, events);
     }
 
     // Winner leads the next trick. Clear the trump-revealer marker — the
@@ -666,6 +675,7 @@ class TwentyNineRules extends GameRules<TwentyNineState, TwentyNineMove> {
       newState: state.copyWith(
         hands: hands,
         currentTrick: [],
+        lastCompletedTrick: completed,
         tricksWon: newTricksWon,
         teamPoints: newTeamPoints,
         currentPlayerId: winnerId,

@@ -6,6 +6,7 @@ import { MovePayload, mapDartPhaseToDb } from '../_shared/types.ts';
 import { validateMove, applyMove } from '../_shared/game_rules/index.ts';
 import { grantGameEndRewards } from '../_shared/rewards.ts';
 import { reportTournamentMatchResult } from '../_shared/tournament_report.ts';
+import { redactForViewer, splitState, writeHandRows } from '../_shared/redact.ts';
 
 interface ValidateMoveRequest {
   room_id: string;
@@ -42,17 +43,26 @@ serve(async (req) => {
     // ── Fetch room for game_type ──────────────────────────────────────────
     const { data: room } = await admin
       .from('game_rooms')
-      .select('game_type, status, config, created_by')
+      .select('game_type, status, config, created_by, current_host_id')
       .eq('id', body.room_id)
       .single();
 
-    // Verify the move is from the authenticated user or a bot in the room
+    const bots: { id: string }[] =
+      (room?.config as Record<string, unknown>)?.bots as { id: string }[] ?? [];
+    const botIds = bots.map((b) => b.id);
+    const hostId =
+      (room?.current_host_id as string | null) ?? room?.created_by;
+    const isHost = user.id === hostId;
+
+    // Verify the move is from the authenticated user, or a bot in the room
+    // driven by the HOST's client (#273: any member could move bots before).
     const movePlayerId = body.move.player_id;
     if (movePlayerId !== user.id) {
-      const bots: { id: string }[] = (room?.config as Record<string, unknown>)?.bots as { id: string }[] ?? [];
-      const isBotInRoom = bots.some((b) => b.id === movePlayerId);
-      if (!isBotInRoom) {
+      if (!botIds.includes(movePlayerId)) {
         return errorResponse('Move player_id must match authenticated user or a bot in the room', 403, 'PLAYER_MISMATCH');
+      }
+      if (!isHost) {
+        return errorResponse('Only the host drives bot moves', 403, 'NOT_HOST');
       }
     }
 
@@ -79,7 +89,12 @@ serve(async (req) => {
     }
 
     // ── Verify it's the player's turn ─────────────────────────────────────
-    const stateData = gameState.state_data as Record<string, unknown>;
+    // C5 (#273): the full engine state (hands included) lives in the
+    // column-revoked private_state; state_data is the public projection.
+    // Rows written before the cutover have everything in state_data.
+    const stateData =
+      (gameState.private_state as Record<string, unknown> | null) ??
+      (gameState.state_data as Record<string, unknown>);
     // Skip turn check for phase-transition moves (validated by game rules)
     const turnFreeMoves = ['newRound'];
     if (!turnFreeMoves.includes(body.move.type) &&
@@ -115,10 +130,14 @@ serve(async (req) => {
     const newRound = (newState.roundNumber as number) ?? gameState.round;
 
     // ── Update state with optimistic locking ──────────────────────────────
+    // Public projection + full state updated in ONE row write: a losing
+    // writer can never leave them disagreeing.
+    const { publicState, hands } = splitState(newState);
     const { data: updated, error: updateErr } = await admin
       .from('game_states')
       .update({
-        state_data: newState,
+        state_data: publicState,
+        private_state: newState,
         phase: dbPhase,
         round: newRound,
       })
@@ -132,13 +151,22 @@ serve(async (req) => {
       return errorResponse('State conflict — retry', 409, 'VERSION_CONFLICT');
     }
 
+    // Per-player hand delivery — strictly AFTER winning the lock, so a
+    // rejected concurrent move can't clobber the rows. private_state stays
+    // the source of truth if this lags.
+    await writeHandRows(admin, body.room_id, hands, botIds, newRound);
+
     // ── Record valid move ─────────────────────────────────────────────────
+    // 29's declareTrump names the face-down trump: game_moves is readable by
+    // every room member, so the suit must not land there (#273).
+    const auditData =
+      move.type === 'declareTrump' ? { hidden: true } : move.data;
     const nextSeqNo = await getNextSequenceNo(admin, body.room_id);
     await admin.from('game_moves').insert({
       room_id: body.room_id,
       player_id: move.player_id,
       move_type: move.type,
-      move_data: move.data,
+      move_data: auditData,
       round: gameState.round,
       sequence_no: nextSeqNo,
     });
@@ -220,7 +248,9 @@ serve(async (req) => {
 
     return jsonResponse({
       valid: true,
-      new_state: newState,
+      // Redacted for the CALLER: their own hand, plus bot hands when they
+      // are the host. Other humans' cards never leave the server (#273).
+      new_state: redactForViewer(newState, user.id, { isHost, botIds }),
       events: (newState.events as unknown[]) || [],
     });
   } catch (error) {

@@ -75,6 +75,11 @@ interface BridgeState {
   dummyRevealed: boolean;
 
   currentTrick: Array<{ playerId: string; card: Card; seatIndex: number }>;
+  lastCompletedTrick?: {
+    cards: Array<{ playerId: string; card: Card; seatIndex: number }>;
+    winnerId: string;
+    turnNumber: number;
+  };
   tricksWon: Record<string, number>; // 'NS' | 'EW'
   trickNumber: number;
 
@@ -468,6 +473,12 @@ function completeTrick(
 
   const newTrickNumber = state.trickNumber + 1;
 
+  const lastCompletedTrick = {
+    cards: trick,
+    winnerId: winner.playerId,
+    turnNumber: state.turnNumber + 1,
+  };
+
   if (newTrickNumber >= TOTAL_TRICKS) {
     const declarerTricks =
       state.contract ? newTricksWon[teamForSeat(state.contract.declarerSeat)] ?? 0 : 0;
@@ -476,6 +487,7 @@ function completeTrick(
         ...state,
         hands,
         currentTrick: [],
+        lastCompletedTrick,
         tricksWon: newTricksWon,
         trickNumber: newTrickNumber,
         dummyRevealed: state.dummyRevealed || revealDummy,
@@ -490,6 +502,7 @@ function completeTrick(
     ...state,
     hands,
     currentTrick: [],
+    lastCompletedTrick,
     tricksWon: newTricksWon,
     trickNumber: newTrickNumber,
     currentPlayerId: winner.playerId,

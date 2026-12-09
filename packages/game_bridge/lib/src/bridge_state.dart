@@ -383,7 +383,8 @@ class BridgeState extends GameState {
       socialMode: RoomSocialModeWire.parse(json['socialMode'] as String?),
       playerOrder: List<String>.from(json['playerOrder'] as List),
       dealerIndex: json['dealerIndex'] as int,
-      hands: (json['hands'] as Map<String, dynamic>).map(
+      // Redacted states may omit hands entirely (#273).
+      hands: ((json['hands'] as Map<String, dynamic>?) ?? const {}).map(
         (k, v) => MapEntry(k, Hand.fromJson(v as List)),
       ),
       dealNumber: json['dealNumber'] as int,

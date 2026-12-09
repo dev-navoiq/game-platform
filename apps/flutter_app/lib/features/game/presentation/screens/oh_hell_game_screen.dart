@@ -113,11 +113,10 @@ class _OhHellGameScreenState extends ConsumerState<OhHellGameScreen> {
   Timer? _celebrationStartTimer;
   Timer? _celebrationClearTimer;
 
-  /// Tracks the previous tricksWon + currentTrick so we can spot the
-  /// trick-completion edge without needing server-side phase changes.
-  Map<String, int> _prevTricksWon = const {};
-  List<TrickCard> _prevTrick = const [];
-  Map<String, List<PlayingCard>> _prevHandsCards = const {};
+  /// turnNumber of the last lastCompletedTrick we displayed (#273). Spots
+  /// the completion edge without diffing hands (which are now redacted) and
+  /// stops a rejoin/remount from replaying an old trick. -1 = no state seen.
+  int _lastHeldTrickTurn = -1;
 
   /// Approximate time the [CardFanAnimation] needs to stagger N cards into
   /// view: 60ms per card + 300ms tail for the last card to settle.
@@ -475,70 +474,23 @@ class _OhHellGameScreenState extends ConsumerState<OhHellGameScreen> {
   }
 
   void _checkForTrickEnd(OhHellState state, Map<String, RoomMember> members) {
-    // Need a prior frame to compare against; first build seeds the cache.
-    final prevTrick = _prevTrick;
-    final prevTricksWon = _prevTricksWon;
-    final prevHands = _prevHandsCards;
-    _prevTrick = state.currentTrick;
-    _prevTricksWon = state.tricksWon;
-    _prevHandsCards = {
-      for (final entry in state.hands.entries)
-        entry.key: List<PlayingCard>.from(entry.value.cards),
-    };
-
-    // A trick "just completed" when the previous frame had a full trick and
-    // the new frame's currentTrick is empty. The engine collapses play-4th
-    // + clear-trick into one state update, so we accept "nearly full" too
-    // and reconstruct the missing card via hand-diff (see 29 screen for the
-    // rationale).
-    final isEmpty = state.currentTrick.isEmpty;
-    final playerCount = state.playerOrder.length;
-    final wasFull = prevTrick.length == playerCount;
-    final wasNearlyFull = prevTrick.length == playerCount - 1;
-    if (!isEmpty) return;
-    if (!wasFull && !wasNearlyFull) return;
-
-    List<TrickCard> fullTrick;
-    if (wasFull) {
-      fullTrick = prevTrick;
-    } else {
-      String? playerWhoPlayed;
-      PlayingCard? fourthCard;
-      for (final pid in state.playerOrder) {
-        final prevCards = prevHands[pid] ?? const <PlayingCard>[];
-        final currCards = state.hands[pid]?.cards ?? const <PlayingCard>[];
-        if (prevCards.length - currCards.length != 1) continue;
-        final currSet = currCards.toSet();
-        final missing =
-            prevCards.where((c) => !currSet.contains(c)).toList();
-        if (missing.length == 1) {
-          playerWhoPlayed = pid;
-          fourthCard = missing.first;
-          break;
-        }
-      }
-      if (playerWhoPlayed == null || fourthCard == null) return;
-      final seatIndex = state.playerOrder.indexOf(playerWhoPlayed);
-      fullTrick = [
-        ...prevTrick,
-        TrickCard(
-          playerId: playerWhoPlayed,
-          card: fourthCard,
-          seatIndex: seatIndex,
-        ),
-      ];
+    // The engines report the finished trick in the state itself (#273) —
+    // keyed by turnNumber so each completion renders exactly once. The first
+    // state after mount only seeds the cursor: a rejoin mid-game must not
+    // replay a trick that finished while we were away.
+    final completed = state.lastCompletedTrick;
+    if (_lastHeldTrickTurn == -1) {
+      _lastHeldTrickTurn = completed?.turnNumber ?? 0;
+      return;
     }
-
-    String? winnerId;
-    for (final pid in state.playerOrder) {
-      final before = prevTricksWon[pid] ?? 0;
-      final after = state.tricksWon[pid] ?? 0;
-      if (after > before) {
-        winnerId = pid;
-        break;
-      }
+    if (completed == null || completed.turnNumber <= _lastHeldTrickTurn) {
+      return;
     }
-    if (winnerId == null) return;
+    _lastHeldTrickTurn = completed.turnNumber;
+
+    final fullTrick = completed.cards;
+    final winnerId = completed.winnerId;
+    if (fullTrick.isEmpty) return;
 
     final winnerName = PlayerAvatar.nameFor(
       playerId: winnerId,

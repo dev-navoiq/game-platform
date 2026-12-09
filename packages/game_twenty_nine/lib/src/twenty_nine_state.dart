@@ -28,6 +28,12 @@ class TwentyNineState extends GameState {
   /// Each player's current hand.
   final Map<String, Hand> hands;
 
+  /// Cards remaining per player — present on redacted server states (#273).
+  final Map<String, int> handCounts;
+
+  /// The trick that just completed, reported by the server engine (#273).
+  final CompletedTrick? lastCompletedTrick;
+
   /// Cards played in the current trick (in play order).
   final List<TrickCard> currentTrick;
 
@@ -110,6 +116,8 @@ class TwentyNineState extends GameState {
     this.roundNumber = 1,
     this.socialMode = RoomSocialMode.full,
     required this.hands,
+    this.handCounts = const {},
+    this.lastCompletedTrick,
     this.currentTrick = const [],
     this.trumpSuit,
     this.trumpRevealed = false,
@@ -172,6 +180,8 @@ class TwentyNineState extends GameState {
     int? roundNumber,
     RoomSocialMode? socialMode,
     Map<String, Hand>? hands,
+    Map<String, int>? handCounts,
+    CompletedTrick? lastCompletedTrick,
     List<TrickCard>? currentTrick,
     Suit? trumpSuit,
     bool? trumpRevealed,
@@ -202,6 +212,8 @@ class TwentyNineState extends GameState {
       roundNumber: roundNumber ?? this.roundNumber,
       socialMode: socialMode ?? this.socialMode,
       hands: hands ?? this.hands,
+      handCounts: handCounts ?? this.handCounts,
+      lastCompletedTrick: lastCompletedTrick ?? this.lastCompletedTrick,
       currentTrick: currentTrick ?? this.currentTrick,
       trumpSuit: trumpSuit ?? this.trumpSuit,
       trumpRevealed: trumpRevealed ?? this.trumpRevealed,
@@ -238,6 +250,9 @@ class TwentyNineState extends GameState {
         'turnNumber': turnNumber,
         'roundNumber': roundNumber,
         'hands': hands.map((k, v) => MapEntry(k, v.toJson())),
+        if (handCounts.isNotEmpty) 'handCounts': handCounts,
+        if (lastCompletedTrick != null)
+          'lastCompletedTrick': lastCompletedTrick!.toJson(),
         'currentTrick': currentTrick.map((c) => c.toJson()).toList(),
         'trumpSuit': trumpSuit?.name,
         'trumpRevealed': trumpRevealed,
@@ -269,9 +284,15 @@ class TwentyNineState extends GameState {
       currentPlayerId: json['currentPlayerId'] as String?,
       turnNumber: (json['turnNumber'] as int?) ?? 0,
       roundNumber: (json['roundNumber'] as int?) ?? 1,
-      hands: (json['hands'] as Map<String, dynamic>).map(
+      // Redacted states may omit hands entirely (#273).
+      hands: ((json['hands'] as Map<String, dynamic>?) ?? const {}).map(
         (k, v) => MapEntry(k, Hand.fromJson(v as List)),
       ),
+      handCounts: (json['handCounts'] as Map<String, dynamic>?)
+              ?.map((k, v) => MapEntry(k, (v as num).toInt())) ??
+          const {},
+      lastCompletedTrick: CompletedTrick.fromJson(
+          json['lastCompletedTrick'] as Map<String, dynamic>?),
       currentTrick: (json['currentTrick'] as List)
           .map((c) => TrickCard.fromJson(c as Map<String, dynamic>))
           .toList(),
@@ -342,5 +363,8 @@ class TwentyNineState extends GameState {
         blackPips,
         bidAdjustment,
         royalWeddingClaimedByTeam,
+        // #273: hand merges arrive without a turnNumber bump — see OhHellState.
+        hands,
+        lastCompletedTrick,
       ];
 }

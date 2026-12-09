@@ -145,6 +145,16 @@ serve(async (req) => {
         .from('game_rooms')
         .update({ config: newConfig })
         .eq('id', room.id);
+
+      // C5 (#273): the substitute bot is driven by the host's client, which
+      // therefore needs to read this hand row from now on.
+      if (!alreadySubbed) {
+        await admin
+          .from('player_hands')
+          .update({ is_bot: true })
+          .eq('room_id', room.id)
+          .eq('user_id', user.id);
+      }
     }
 
     // ── Phase B: host transfer (if caller was the live host) ─────────────

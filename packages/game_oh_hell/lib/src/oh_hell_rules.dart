@@ -309,17 +309,28 @@ class OhHellRules extends GameRules<OhHellState, OhHellMove> {
       data: {'trick': trick.map((t) => t.toJson()).toList()},
     ));
 
+    // Mirrors the server engine (#273): the finished trick travels in the
+    // state so the held-trick display never reconstructs it from hand diffs.
+    final completed = CompletedTrick(
+      cards: trick,
+      winnerId: winnerId,
+      turnNumber: state.turnNumber + 1,
+    );
+
     // Check if the round is over (all hands empty).
     final totalTricksPlayed =
         newTricksWon.values.fold<int>(0, (a, b) => a + b);
     if (totalTricksPlayed == state.cardsThisRound) {
-      return _completeRound(state, hands, newTricksWon, events);
+      return _completeRound(
+          state.copyWith(lastCompletedTrick: completed), hands, newTricksWon,
+          events);
     }
 
     return MoveResult.valid(
       newState: state.copyWith(
         hands: hands,
         currentTrick: [],
+        lastCompletedTrick: completed,
         tricksWon: newTricksWon,
         currentPlayerId: winnerId,
         turnNumber: state.turnNumber + 1,

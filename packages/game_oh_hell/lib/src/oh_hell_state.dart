@@ -27,7 +27,19 @@ class OhHellState extends GameState {
   final int dealerIndex;
 
   /// Cards in each player's hand.
+  ///
+  /// With server-side redaction (#273) this holds only the hands this client
+  /// may see: its own, the bots' when it is the host, none for spectators.
+  /// Opponents appear in [handCounts] instead.
   final Map<String, Hand> hands;
+
+  /// Cards remaining per player — present on redacted server states. Falls
+  /// back to the lengths in [hands] for full (local/practice) states.
+  final Map<String, int> handCounts;
+
+  /// The trick that just completed, reported by the server engine so the
+  /// held-trick display needs no hand-diff reconstruction (#273).
+  final CompletedTrick? lastCompletedTrick;
 
   /// Cards played in the current trick.
   final List<TrickCard> currentTrick;
@@ -71,6 +83,8 @@ class OhHellState extends GameState {
     required this.playerOrder,
     required this.dealerIndex,
     required this.hands,
+    this.handCounts = const {},
+    this.lastCompletedTrick,
     this.currentTrick = const [],
     required this.cardsThisRound,
     this.roundSequenceIndex = 0,
@@ -120,6 +134,8 @@ class OhHellState extends GameState {
     List<String>? playerOrder,
     int? dealerIndex,
     Map<String, Hand>? hands,
+    Map<String, int>? handCounts,
+    CompletedTrick? lastCompletedTrick,
     List<TrickCard>? currentTrick,
     int? cardsThisRound,
     int? roundSequenceIndex,
@@ -139,6 +155,8 @@ class OhHellState extends GameState {
       playerOrder: playerOrder ?? this.playerOrder,
       dealerIndex: dealerIndex ?? this.dealerIndex,
       hands: hands ?? this.hands,
+      handCounts: handCounts ?? this.handCounts,
+      lastCompletedTrick: lastCompletedTrick ?? this.lastCompletedTrick,
       currentTrick: currentTrick ?? this.currentTrick,
       cardsThisRound: cardsThisRound ?? this.cardsThisRound,
       roundSequenceIndex: roundSequenceIndex ?? this.roundSequenceIndex,
@@ -162,6 +180,9 @@ class OhHellState extends GameState {
         'playerOrder': playerOrder,
         'dealerIndex': dealerIndex,
         'hands': hands.map((k, v) => MapEntry(k, v.toJson())),
+        if (handCounts.isNotEmpty) 'handCounts': handCounts,
+        if (lastCompletedTrick != null)
+          'lastCompletedTrick': lastCompletedTrick!.toJson(),
         'currentTrick': currentTrick.map((c) => c.toJson()).toList(),
         'cardsThisRound': cardsThisRound,
         'roundSequenceIndex': roundSequenceIndex,
@@ -182,9 +203,15 @@ class OhHellState extends GameState {
       roundNumber: (json['roundNumber'] as int?) ?? 1,
       playerOrder: List<String>.from(json['playerOrder'] as List),
       dealerIndex: json['dealerIndex'] as int,
-      hands: (json['hands'] as Map<String, dynamic>).map(
+      // Redacted states may omit hands entirely (#273).
+      hands: ((json['hands'] as Map<String, dynamic>?) ?? const {}).map(
         (k, v) => MapEntry(k, Hand.fromJson(v as List)),
       ),
+      handCounts: (json['handCounts'] as Map<String, dynamic>?)
+              ?.map((k, v) => MapEntry(k, (v as num).toInt())) ??
+          const {},
+      lastCompletedTrick: CompletedTrick.fromJson(
+          json['lastCompletedTrick'] as Map<String, dynamic>?),
       currentTrick: (json['currentTrick'] as List?)
               ?.map((c) => TrickCard.fromJson(c as Map<String, dynamic>))
               .toList() ??
@@ -228,5 +255,10 @@ class OhHellState extends GameState {
         scores,
         currentTrick,
         socialMode,
+        // #273: hand merges arrive without a turnNumber bump — states that
+        // differ only in the visible hands must NOT compare equal, or the
+        // provider swallows the player's own refreshed cards.
+        hands,
+        lastCompletedTrick,
       ];
 }
