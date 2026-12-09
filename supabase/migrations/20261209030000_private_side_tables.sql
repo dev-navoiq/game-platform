@@ -34,6 +34,12 @@ create table if not exists game_rooms_private (
 );
 alter table game_rooms_private enable row level security;
 
+-- Supabase's default privileges grant table access to client roles on new
+-- tables; strip it. RLS-with-no-policies already blocks every row, but the
+-- grants should not exist either (defense in depth).
+revoke all on game_states_private from authenticated, anon;
+revoke all on game_rooms_private  from authenticated, anon;
+
 -- ── 3. Move existing secrets over ────────────────────────────────────────────
 insert into game_states_private (room_id, state)
   select room_id, private_state from game_states where private_state is not null
