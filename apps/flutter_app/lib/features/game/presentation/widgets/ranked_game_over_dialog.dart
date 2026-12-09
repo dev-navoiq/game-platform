@@ -9,6 +9,7 @@ import '../../../../shared/animations/transitions/modal_transitions.dart';
 import '../../../../shared/theme/glass_tokens.dart';
 import '../../../../shared/widgets/glass_button.dart';
 import '../../../../shared/widgets/glass_container.dart';
+import 'signup_nudge_card.dart';
 
 /// One row of the final standings fed into [RankedGameOverDialog].
 class RankedPlayerResult {
@@ -255,6 +256,10 @@ class _RankedGameOverDialogState extends ConsumerState<RankedGameOverDialog> {
                       ),
                       const SizedBox(height: 8),
                     ],
+
+                    // First-win sign-up nudge (#307): guests only, win only,
+                    // once per day — the card gates itself beyond localWon.
+                    if (localWon) const SignupNudgeCard(),
 
                     const SizedBox(height: 12),
 
