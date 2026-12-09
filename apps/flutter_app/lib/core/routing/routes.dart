@@ -17,6 +17,7 @@ class AppRoutes {
 
   // Settings sub-routes
   static const notificationSettings = '/settings/notifications';
+  static const blockedPlayers = '/settings/blocked';
 
   // Features
   static const favorites = '/favorites';

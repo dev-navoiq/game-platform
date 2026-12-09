@@ -48,11 +48,13 @@ class ReportUserSheet extends ConsumerStatefulWidget {
 }
 
 class _ReportUserSheetState extends ConsumerState<ReportUserSheet> {
+  // Owner-locked (2026-12-09, UC-14): exactly four reasons, one tap each;
+  // only "Something else" shows the optional text box. DB enum keys stay —
+  // 'spam' remains valid server-side but is no longer offered.
   static const _reasons = {
-    'harassment': 'Harassment or abuse',
-    'spam': 'Spam',
-    'cheating': 'Cheating',
+    'harassment': 'Abusive chat',
     'inappropriate_name': 'Inappropriate name',
+    'cheating': 'Cheating or teaming up',
     'other': 'Something else',
   };
 
@@ -140,17 +142,18 @@ class _ReportUserSheetState extends ConsumerState<ReportUserSheet> {
                   onChanged: (v) => setState(() => _reason = v),
                 ),
               ),
-              TextField(
-                controller: _detail,
-                maxLength: 500,
-                maxLines: 2,
-                style: GoogleFonts.inter(
-                    fontSize: 14, color: AppColors.textOnFelt),
-                decoration: const InputDecoration(
-                  hintText: 'Anything else we should know? (optional)',
-                  hintStyle: TextStyle(color: AppColors.textMuted),
+              if (_reason == 'other')
+                TextField(
+                  controller: _detail,
+                  maxLength: 500,
+                  maxLines: 2,
+                  style: GoogleFonts.inter(
+                      fontSize: 14, color: AppColors.textOnFelt),
+                  decoration: const InputDecoration(
+                    hintText: 'Tell us what happened (optional)',
+                    hintStyle: TextStyle(color: AppColors.textMuted),
+                  ),
                 ),
-              ),
               const SizedBox(height: 8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,

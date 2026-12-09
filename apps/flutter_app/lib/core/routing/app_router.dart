@@ -32,6 +32,7 @@ import '../../features/friends/presentation/friends_screen.dart';
 import '../../features/history/presentation/history_screen.dart';
 import '../../features/history/presentation/replay_screen.dart';
 import '../../features/friends/presentation/add_friends_screen.dart';
+import '../../features/social/presentation/blocked_players_screen.dart';
 import '../../features/social/presentation/notification_settings_screen.dart';
 import '../../features/social/presentation/messages_screen.dart';
 import '../../features/social/presentation/dm_thread_screen.dart';
@@ -170,6 +171,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.notificationSettings,
         builder: (context, state) => const NotificationSettingsScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.blockedPlayers,
+        builder: (context, state) => const BlockedPlayersScreen(),
       ),
 
       // Subscription

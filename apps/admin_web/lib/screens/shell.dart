@@ -15,10 +15,13 @@ class AdminShell extends ConsumerWidget {
     (label: 'Tournaments', icon: Icons.emoji_events_outlined, path: '/tournaments'),
     (label: 'Recurring', icon: Icons.event_repeat, path: '/templates'),
     (label: 'Economy', icon: Icons.tune, path: '/economy'),
+    (label: 'Moderation', icon: Icons.shield_outlined, path: '/moderation'),
   ];
 
   int _indexForLocation(String location) {
-    if (location.startsWith('/economy')) return 1;
+    if (location.startsWith('/templates')) return 1;
+    if (location.startsWith('/economy')) return 2;
+    if (location.startsWith('/moderation')) return 3;
     return 0; // tournaments (incl. /tournaments/new)
   }
 

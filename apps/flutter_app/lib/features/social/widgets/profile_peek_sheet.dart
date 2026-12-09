@@ -7,6 +7,7 @@ import '../../../core/di/providers.dart';
 import '../../../core/routing/routes.dart';
 import '../../../core/theme/colors.dart';
 import '../../friends/data/discovery_repository.dart';
+import '../providers/block_providers.dart';
 import '../providers/social_providers.dart';
 import 'report_user_sheet.dart';
 
@@ -82,6 +83,8 @@ class _ProfilePeekSheetState extends ConsumerState<ProfilePeekSheet> {
           blockerId: currentUserId,
           blockedId: widget.player.id,
         );
+    // Chat panels and the Settings list watch this (#271).
+    ref.invalidate(blockedUserIdsProvider);
     if (mounted) Navigator.pop(context);
   }
 

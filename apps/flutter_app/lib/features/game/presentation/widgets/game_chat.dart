@@ -6,7 +6,9 @@ import 'package:social_core/social_core.dart';
 
 import '../../../../core/di/providers.dart';
 import '../../../../core/theme/colors.dart';
+import '../../../../core/utils/profanity_filter.dart';
 import '../../../../shared/widgets/glass_container.dart';
+import '../../../social/providers/block_providers.dart';
 import '../../../social/providers/social_providers.dart';
 import '../../providers/game_session_providers.dart';
 
@@ -52,7 +54,14 @@ class _GameChatState extends ConsumerState<GameChat> {
         ? ref.watch(roomSpectatorChatMessagesProvider(widget.roomId))
         : ref.watch(roomPlayerChatMessagesProvider(widget.roomId));
 
-    final messages = messagesAsync.valueOrNull ?? [];
+    // #271: a block hides the blocked player's table chat in a shared room
+    // (one-sided — owner decision 2026-12-09). Their bids/cards still render;
+    // only their words disappear, for the blocker alone.
+    final blockedIds =
+        ref.watch(blockedUserIdsProvider).valueOrNull ?? const <String>[];
+    final messages = (messagesAsync.valueOrNull ?? [])
+        .where((m) => !blockedIds.contains(m.userId))
+        .toList();
 
     return GlassContainer(
       borderRadius: 16,
@@ -154,13 +163,22 @@ class _GameChatState extends ConsumerState<GameChat> {
   }
 
   Widget _buildMessage(ChatMessage msg) {
-    // The repository leaves senderName as the raw user id ("will be
+    // The repository may leave senderName as the raw user id ("will be
     // resolved by UI layer") — resolve it against the live seat map, which
     // knows every member's display name (owner-caught: chat showed UUIDs).
+    // A sender missing from the seat map (spectators) falls back to
+    // senderName when it isn't a UUID, then 'Player'.
     final member = ref.read(roomMembersProvider)[msg.userId];
-    final isMe = msg.userId ==
-        ref.read(supabaseProvider).auth.currentUser?.id;
-    final name = isMe ? 'You' : (member?.displayName ?? 'Player');
+    bool isMe = false;
+    try {
+      isMe = msg.userId == ref.read(supabaseProvider).auth.currentUser?.id;
+    } catch (_) {/* Supabase absent (tests) — not me */}
+    final senderNameUsable = msg.senderName.isNotEmpty &&
+        msg.senderName != msg.userId;
+    final name = isMe
+        ? 'You'
+        : (member?.displayName ??
+            (senderNameUsable ? msg.senderName : 'Player'));
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Column(
@@ -175,7 +193,8 @@ class _GameChatState extends ConsumerState<GameChat> {
             ),
           ),
           Text(
-            msg.content,
+            // #271 / Apple 1.2: baseline wordlist mask on rendered chat.
+            ProfanityFilter.mask(msg.content),
             style: GoogleFonts.inter(
               fontSize: 12,
               color: AppColors.textDark.withOpacity(0.8),
