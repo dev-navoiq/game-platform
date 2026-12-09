@@ -136,7 +136,15 @@ serve(async (req) => {
     }
 
     // ── Private room password check ───────────────────────────────────────
-    if (room.is_private && room.password_hash) {
+    // The hash lives in the server-only game_rooms_private table (#273
+    // follow-up: column grants broke client `select *`, so secrets moved to
+    // side tables instead).
+    const { data: roomPriv } = await admin
+      .from('game_rooms_private')
+      .select('password_hash')
+      .eq('room_id', room.id)
+      .maybeSingle();
+    if (room.is_private && roomPriv?.password_hash) {
       if (!body.password) {
         return errorResponse('Password required', 401, 'PASSWORD_REQUIRED');
       }
@@ -148,7 +156,7 @@ serve(async (req) => {
       const hash = Array.from(new Uint8Array(hashBuffer))
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
-      if (hash !== room.password_hash) {
+      if (hash !== roomPriv.password_hash) {
         return errorResponse('Incorrect password', 401, 'WRONG_PASSWORD');
       }
     }

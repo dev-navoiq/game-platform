@@ -90,13 +90,21 @@ serve(async (req) => {
         created_by: user.id,
         max_players: body.max_players,
         is_private: body.is_private,
-        password_hash: passwordHash,
         config: body.config || {},
       })
       .select()
       .single();
 
     if (roomError) throw roomError;
+
+    // Password hash goes to the server-only side table — never the
+    // client-readable game_rooms row (#273 follow-up).
+    if (passwordHash) {
+      const { error: privErr } = await admin
+        .from('game_rooms_private')
+        .insert({ room_id: room.id, password_hash: passwordHash });
+      if (privErr) throw privErr;
+    }
 
     // ── Add host as first player ──────────────────────────────────────────
     const { error: playerError } = await supabase

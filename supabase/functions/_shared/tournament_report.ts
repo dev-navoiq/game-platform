@@ -408,9 +408,10 @@ export async function startTournamentMatch(
     room_id: newRoom.id,
     phase: initialDbPhase(state),
     state_data: publicState,
-    private_state: state,
     round: 1,
   });
+  await admin.from('game_states_private').upsert(
+    { room_id: newRoom.id, state }, { onConflict: 'room_id' });
   await writeHandRows(admin, newRoom.id, hands, [], 1);
 
   // Presence
@@ -1032,28 +1033,31 @@ export async function forfeitTournamentMatch(
   if (match.room_id) {
     const { data: gs } = await admin
       .from('game_states')
-      .select('id, state_data, private_state')
+      .select('id, state_data')
       .eq('room_id', match.room_id)
       .maybeSingle();
     const sd = (gs?.state_data ?? null) as Record<string, unknown> | null;
     if (gs && sd && sd.phase !== 'gameEnd') {
       // state_data is already the public projection — patching phase into it
-      // leaks nothing; mirror the transition into private_state (#273).
-      const ended = {
-        ...sd,
-        phase: 'gameEnd',
-        forfeit: { forfeited_by: forfeitingUserId, winner_id: winnerId },
-      };
+      // leaks nothing; mirror the transition into the private row (#273).
+      const forfeit = { forfeited_by: forfeitingUserId, winner_id: winnerId };
       await admin.from('game_states').update({
         phase: 'complete',
-        state_data: ended,
-        private_state: {
-          ...((gs as Record<string, unknown>).private_state as
-            Record<string, unknown> ?? sd),
-          phase: 'gameEnd',
-          forfeit: { forfeited_by: forfeitingUserId, winner_id: winnerId },
-        },
+        state_data: { ...sd, phase: 'gameEnd', forfeit },
       }).eq('id', gs.id);
+      const { data: priv } = await admin
+        .from('game_states_private')
+        .select('state')
+        .eq('room_id', match.room_id)
+        .maybeSingle();
+      await admin.from('game_states_private').upsert({
+        room_id: match.room_id,
+        state: {
+          ...((priv?.state as Record<string, unknown>) ?? sd),
+          phase: 'gameEnd',
+          forfeit,
+        },
+      }, { onConflict: 'room_id' });
     }
   }
 

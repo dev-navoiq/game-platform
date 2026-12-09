@@ -62,15 +62,21 @@ export async function startRoomSession(
   if (roomUpdateErr) throw roomUpdateErr;
 
   // C5 (#273): hands never reach the world-readable state_data — the full
-  // state lives in the column-revoked private_state, the public projection in
-  // state_data, and each player's cards in their own player_hands row.
+  // state lives in the server-only game_states_private table, the public
+  // projection in state_data, each player's cards in their player_hands row.
   const { publicState, hands } = splitState(stateData);
+  const { error: privErr } = await admin
+    .from('game_states_private')
+    .upsert(
+      { room_id: room.id, state: stateData, updated_at: new Date().toISOString() },
+      { onConflict: 'room_id' },
+    );
+  if (privErr) throw privErr;
   const { data: updatedState, error: stateErr } = await admin
     .from('game_states')
     .update({
       phase: dbPhase,
       state_data: publicState,
-      private_state: stateData,
       round: 1,
     })
     .eq('room_id', room.id)

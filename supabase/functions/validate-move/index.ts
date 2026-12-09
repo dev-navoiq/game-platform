@@ -90,10 +90,16 @@ serve(async (req) => {
 
     // ── Verify it's the player's turn ─────────────────────────────────────
     // C5 (#273): the full engine state (hands included) lives in the
-    // column-revoked private_state; state_data is the public projection.
-    // Rows written before the cutover have everything in state_data.
+    // server-only game_states_private table; state_data is the public
+    // projection. Rooms started before the cutover have no private row and
+    // keep everything in state_data.
+    const { data: privRow } = await admin
+      .from('game_states_private')
+      .select('state')
+      .eq('room_id', body.room_id)
+      .maybeSingle();
     const stateData =
-      (gameState.private_state as Record<string, unknown> | null) ??
+      (privRow?.state as Record<string, unknown> | undefined) ??
       (gameState.state_data as Record<string, unknown>);
     // Skip turn check for phase-transition moves (validated by game rules)
     const turnFreeMoves = ['newRound'];
@@ -130,24 +136,24 @@ serve(async (req) => {
     const newRound = (newState.roundNumber as number) ?? gameState.round;
 
     // ── Update state with optimistic locking ──────────────────────────────
-    // Public projection + full state updated in ONE row write: a losing
-    // writer can never leave them disagreeing.
+    // Public projection + full private state written in ONE transaction via
+    // the apply_game_state function: a losing writer can never leave them
+    // disagreeing. Returns false when updated_at moved under us.
     const { publicState, hands } = splitState(newState);
-    const { data: updated, error: updateErr } = await admin
-      .from('game_states')
-      .update({
-        state_data: publicState,
-        private_state: newState,
-        phase: dbPhase,
-        round: newRound,
-      })
-      .eq('room_id', body.room_id)
-      .eq('updated_at', gameState.updated_at)
-      .select('id')
-      .maybeSingle();
+    const { data: applied, error: updateErr } = await admin.rpc(
+      'apply_game_state',
+      {
+        p_room_id: body.room_id,
+        p_expected_updated_at: gameState.updated_at,
+        p_public: publicState,
+        p_private: newState,
+        p_phase: dbPhase,
+        p_round: newRound,
+      },
+    );
 
     if (updateErr) throw updateErr;
-    if (!updated) {
+    if (!applied) {
       return errorResponse('State conflict — retry', 409, 'VERSION_CONFLICT');
     }
 

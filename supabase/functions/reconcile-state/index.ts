@@ -67,7 +67,12 @@ serve(async (req) => {
     // ── Redact for the viewer (C5/#273): own hand + bot hands for the host;
     // spectators get counts only. Pre-cutover rows keep everything in
     // state_data, so fall back to it as the full state.
-    const fullState = (gameState.private_state ??
+    const { data: privRow } = await admin
+      .from('game_states_private')
+      .select('state')
+      .eq('room_id', body.room_id)
+      .maybeSingle();
+    const fullState = (privRow?.state ??
       gameState.state_data) as Record<string, unknown>;
     const bots: { id: string }[] =
       (room?.config as Record<string, unknown>)?.bots as { id: string }[] ?? [];
