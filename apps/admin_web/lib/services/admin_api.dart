@@ -97,6 +97,23 @@ class AdminApi {
     return Map<String, dynamic>.from(row);
   }
 
+  // ── Moderation queue (#271) ────────────────────────────────────────────────
+
+  Future<List<Map<String, dynamic>>> listReports({String? status}) async {
+    final res = await _invoke('admin-moderation', {
+      'action': 'list',
+      if (status != null) 'status': status,
+    });
+    return List<Map<String, dynamic>>.from(res['reports'] as List? ?? []);
+  }
+
+  Future<void> updateReportStatus(String reportId, String status) =>
+      _invoke('admin-moderation', {
+        'action': 'update_status',
+        'report_id': reportId,
+        'status': status,
+      });
+
   // ── Writes (admin edge functions) ────────────────────────────────────────
 
   Future<Map<String, dynamic>> createTournament(Map<String, dynamic> body) =>

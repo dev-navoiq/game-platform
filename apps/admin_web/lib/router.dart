@@ -9,6 +9,7 @@ import 'screens/tournaments_screen.dart';
 import 'screens/create_tournament_screen.dart';
 import 'screens/templates_screen.dart';
 import 'screens/economy_config_screen.dart';
+import 'screens/moderation_screen.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
@@ -54,6 +55,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/economy',
             builder: (_, __) => const EconomyConfigScreen(),
+          ),
+          GoRoute(
+            path: '/moderation',
+            builder: (_, __) => const ModerationScreen(),
           ),
         ],
       ),

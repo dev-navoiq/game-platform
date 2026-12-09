@@ -5,7 +5,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:social_core/social_core.dart';
 
 import '../../../../core/theme/colors.dart';
+import '../../../../core/utils/profanity_filter.dart';
 import '../../../../shared/animations/gameplay/turn_indicator_animation.dart';
+import '../../../social/providers/block_providers.dart';
 import '../../../../shared/widgets/floating_chat_bubble.dart';
 import '../../../../shared/animations/celebrations/loser_sad_animation.dart';
 import '../../../social/providers/social_providers.dart';
@@ -121,12 +123,19 @@ class PlayerNode extends ConsumerWidget {
       // pill swapping the bubble out and back, Ready clearing it) re-read
       // the stale map and replayed the player's last reaction minutes
       // later. Stale entries must render nothing.
-      if (reaction != null && _isBubbleFresh(reaction.createdAt)) {
+      // #271: blocked players' bubbles never render for the blocker —
+      // same one-sided mute the chat panel applies.
+      final blockedIds =
+          ref.watch(blockedUserIdsProvider).valueOrNull ?? const <String>[];
+      final isBlocked = blockedIds.contains(playerId);
+
+      if (!isBlocked && reaction != null && _isBubbleFresh(reaction.createdAt)) {
         bubbleText = reaction.reaction;
         isEmote = true;
         bubbleKey = reaction.id;
-      } else if (chat != null && _isBubbleFresh(chat.createdAt)) {
-        bubbleText = chat.content;
+      } else if (!isBlocked && chat != null && _isBubbleFresh(chat.createdAt)) {
+        // Apple 1.2 baseline filter: mask listed words in the bubble.
+        bubbleText = ProfanityFilter.mask(chat.content);
         bubbleKey = chat.id;
       }
     }

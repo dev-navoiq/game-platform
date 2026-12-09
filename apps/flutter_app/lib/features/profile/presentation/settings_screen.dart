@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/assets/asset_registry.dart';
 import '../../../core/di/feature_flag_providers.dart';
@@ -15,8 +16,26 @@ import '../../../core/services/update_service.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../friends/data/discovery_repository.dart';
 
+/// Moderation contact (App Store 1.2 requires one to be reachable in-app).
+const supportEmail = 'support@navoiq.com';
+
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
+
+  Future<void> _contactSupport(BuildContext context) async {
+    final uri = Uri(
+      scheme: 'mailto',
+      path: supportEmail,
+      query: 'subject=Gathr support',
+    );
+    final opened = await launchUrl(uri);
+    if (!opened && context.mounted) {
+      // No mail client (common on simulators): leave the address visible.
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Email us at $supportEmail')),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -89,6 +108,23 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () => context.push(AppRoutes.notificationSettings),
           ),
           const _DiscoverableTile(),
+
+          // Player safety (#271, App Store 1.2)
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.block),
+            title: const Text('Blocked players'),
+            subtitle: const Text('See and unblock players you blocked'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(AppRoutes.blockedPlayers),
+          ),
+          ListTile(
+            leading: const Icon(Icons.support_agent),
+            title: const Text('Contact support'),
+            subtitle: const Text(supportEmail),
+            onTap: () => _contactSupport(context),
+          ),
+
           const Divider(),
           // App version & update status
           _UpdateStatusTile(),

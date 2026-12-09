@@ -15,6 +15,7 @@ import '../../../../shared/animations/gameplay/bidding_pulse.dart';
 import '../../../../shared/animations/gameplay/ohell_bust_animation.dart';
 import '../../../../shared/widgets/glass_bottom_sheet.dart';
 import '../../../lobby/models/room_member.dart';
+import '../../../social/widgets/player_actions_sheet.dart';
 import '../../providers/game_provider.dart';
 import '../../providers/game_rewards_provider.dart';
 import '../../providers/game_session_providers.dart';
@@ -858,11 +859,26 @@ class _OhHellGameScreenState extends ConsumerState<OhHellGameScreen> {
                                     child: node,
                                   ))
                             : node;
+                        // #271: long-press a human opponent → Report / Block.
+                        // Bots and the local player get no sheet.
+                        final isHumanOpponent = !(member?.isBot ?? false) &&
+                            playerId != localPlayerId;
                         return Align(
                           alignment: seat.alignment,
                           child: Padding(
                             padding: const EdgeInsets.all(8),
-                            child: wrapped,
+                            child: isHumanOpponent
+                                ? GestureDetector(
+                                    onLongPress: () =>
+                                        PlayerActionsSheet.show(
+                                      context,
+                                      targetId: playerId,
+                                      targetName: displayName,
+                                      roomId: roomId,
+                                    ),
+                                    child: wrapped,
+                                  )
+                                : wrapped,
                           ),
                         );
                       }),

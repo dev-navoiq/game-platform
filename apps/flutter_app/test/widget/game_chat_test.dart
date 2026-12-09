@@ -8,6 +8,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:social_core/social_core.dart';
 
 import 'package:flutter_app/features/game/presentation/widgets/game_chat.dart';
+import 'package:flutter_app/features/social/providers/block_providers.dart';
 import 'package:flutter_app/features/social/providers/social_providers.dart';
 
 class MockChatRepository extends Mock implements ChatRepository {}
@@ -145,6 +146,54 @@ void main() {
 
       expect(find.text('Alice'), findsOneWidget);
       expect(find.text('Hello everyone!'), findsOneWidget);
+
+      controller.close();
+    });
+
+    testWidgets('hides blocked players and masks profanity (#271)',
+        (tester) async {
+      final controller = StreamController<List<ChatMessage>>.broadcast();
+      when(() => mockRepo.watchMessages(
+            roomId: 'room-1',
+            isSpectatorChat: false,
+          )).thenAnswer((_) => controller.stream);
+
+      await tester.pumpWidget(buildChat(
+        socialMode: RoomSocialMode.full,
+        roomId: 'room-1',
+        overrides: [
+          chatRepositoryProvider.overrideWithValue(mockRepo),
+          blockedUserIdsProvider.overrideWith((ref) async => ['u-blocked']),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      controller.add([
+        ChatMessage(
+          id: 'm1',
+          roomId: 'room-1',
+          userId: 'u-blocked',
+          senderName: 'Meanie',
+          content: 'you will never see this',
+          createdAt: DateTime.now(),
+        ),
+        ChatMessage(
+          id: 'm2',
+          roomId: 'room-1',
+          userId: 'u2',
+          senderName: 'Bob',
+          content: 'what a shit hand',
+          createdAt: DateTime.now(),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      // Blocked player's message is gone entirely (one-sided mute).
+      expect(find.text('Meanie'), findsNothing);
+      expect(find.text('you will never see this'), findsNothing);
+      // Unblocked message arrives with the listed word masked.
+      expect(find.text('Bob'), findsOneWidget);
+      expect(find.text('what a **** hand'), findsOneWidget);
 
       controller.close();
     });
