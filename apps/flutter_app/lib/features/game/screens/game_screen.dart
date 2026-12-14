@@ -48,6 +48,12 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   @override
   void initState() {
     super.initState();
+    _begin();
+  }
+
+  /// Full (re-)entry: also the Try Again path from the timeout screen
+  /// (#327 — a single failed snapshot used to dead-end the screen forever).
+  void _begin() {
     // Subscribe to realtime game state updates
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // Entering a DIFFERENT room while the previous game screen never
@@ -71,23 +77,32 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       // NOT be conditional on gameType: a stale non-null type (semifinal →
       // final re-entry, stacked push routes) used to skip it, leaving the
       // real human opponent rendered as "Bot 1" (#169).
-      try {
-        final snap = await ref
-            .read(supabaseServiceProvider)
-            .fetchRoomSnapshot(roomId: widget.roomId);
-        gameType ??= snap.gameType;
-        if (mounted) {
-          ref.read(gameTypeProvider.notifier).state = gameType;
-          ref.read(roomMembersProvider.notifier).state = {
-            for (final m in snap.members) m.id: m,
-          };
-          ref.read(activeTournamentIdProvider.notifier).state =
-              snap.tournamentId;
+      // Retry the snapshot (#327): on a cold navigation (invite accept,
+      // Resume card, push tap) gameType comes ONLY from here — one transient
+      // network blip used to leave it null forever, every later state update
+      // was discarded, and the screen dead-ended at 'Failed to load game'.
+      for (var attempt = 0; attempt < 4; attempt++) {
+        try {
+          final snap = await ref
+              .read(supabaseServiceProvider)
+              .fetchRoomSnapshot(roomId: widget.roomId);
+          gameType ??= snap.gameType;
+          if (mounted) {
+            ref.read(gameTypeProvider.notifier).state = gameType;
+            ref.read(roomMembersProvider.notifier).state = {
+              for (final m in snap.members) m.id: m,
+            };
+            ref.read(activeTournamentIdProvider.notifier).state =
+                snap.tournamentId;
+          }
+          break;
+        } catch (_) {
+          // If gameType was already known (lobby flow seeded it) we can
+          // still play; on a cold nav, retry — the timeout screen's Try
+          // Again covers the pathological case.
+          if (!mounted || gameType != null) break;
+          await Future<void>.delayed(const Duration(seconds: 2));
         }
-      } catch (_) {
-        // Snapshot fetch failed. If gameType was already known (lobby flow
-        // seeded it, and the room screen seeded members) we can still play;
-        // on a true cold nav it stays null and the timeout screen handles it.
       }
       if (!mounted) return;
       if (gameType != null) {
@@ -98,6 +113,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       // Start bot move controller
       ref.read(botMoveControllerProvider).startWatching(roomId: widget.roomId);
     });
+    _timeoutTimer?.cancel();
     _timeoutTimer = Timer(const Duration(seconds: 15), () {
       if (mounted && ref.read(gameStateProvider) == null) {
         setState(() => _timedOut = true);
@@ -172,6 +188,15 @@ class _GameScreenState extends ConsumerState<GameScreen> {
               const Text('Failed to load game'),
               const SizedBox(height: 16),
               ElevatedButton(
+                key: const Key('game-error-retry'),
+                onPressed: () {
+                  setState(() => _timedOut = false);
+                  _begin();
+                },
+                child: const Text('Try Again'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
                 onPressed: () => Navigator.of(context).pop(),
                 child: const Text('Go Back'),
               ),
