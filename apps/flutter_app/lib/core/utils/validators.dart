@@ -7,7 +7,10 @@ class Validators {
     }
     // TLD is 2+ chars, unbounded: modern TLDs (.games, .online, .museum) and
     // local test domains (.local) exceed the old {2,4} cap.
-    final emailRegex = RegExp(r'^[\w\-\.]+@([\w\-]+\.)+[\w\-]{2,}$');
+    // Local part allows + and % (#319 — owner-caught: name+tag@gmail.com was
+    // rejected client-side while the server accepts it; testers mint
+    // accounts with plus-aliases).
+    final emailRegex = RegExp(r'^[\w\-\.+%]+@([\w\-]+\.)+[\w\-]{2,}$');
     if (!emailRegex.hasMatch(value)) {
       return 'Invalid email address';
     }
