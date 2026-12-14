@@ -60,17 +60,52 @@ class SupabaseFriendsRepository implements FriendsRepository {
     return response.map((row) => Friendship.fromJson(row)).toList();
   }
 
+  /// username cache for stream enrichment (#325): realtime rows can't join
+  /// profiles, so names are resolved out-of-band and memoized for the
+  /// session. A rename goes stale until restart — acceptable for lists.
+  final Map<String, String> _nameCache = {};
+
   @override
   Stream<List<Friendship>> watchFriendships({required String userId}) {
     return _client
         .from('friendships')
         .stream(primaryKey: ['id'])
-        .map((rows) {
-      return rows
+        .asyncMap((rows) async {
+      final mine = rows
           .where(
               (r) => r['user_id'] == userId || r['friend_id'] == userId)
-          .map((row) => Friendship.fromJson(row))
           .toList();
+
+      // Resolve the OTHER party's name for every row we don't know yet
+      // (#325 — the Requests/Blocked tabs rendered raw UUIDs).
+      final unknown = <String>{
+        for (final r in mine)
+          for (final id in [r['user_id'] as String, r['friend_id'] as String])
+            if (id != userId && !_nameCache.containsKey(id)) id,
+      };
+      if (unknown.isNotEmpty) {
+        try {
+          final profiles = await _client
+              .from('profiles')
+              .select('id, username, display_name')
+              .inFilter('id', unknown.toList());
+          for (final p in profiles) {
+            _nameCache[p['id'] as String] =
+                ((p['display_name'] ?? p['username']) as String?) ??
+                    (p['id'] as String);
+          }
+        } catch (_) {/* names stay as IDs this emission; next tick retries */}
+      }
+
+      return mine.map((row) {
+        final otherId = row['user_id'] == userId
+            ? row['friend_id'] as String
+            : row['user_id'] as String;
+        return Friendship.fromJson({
+          ...row,
+          'friend_name': _nameCache[otherId],
+        });
+      }).toList();
     });
   }
 
