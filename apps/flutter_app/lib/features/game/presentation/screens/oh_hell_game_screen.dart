@@ -1034,7 +1034,10 @@ class _OhHellGameScreenState extends ConsumerState<OhHellGameScreen> {
         if (ChatRules.isChatAllowed(state.socialMode)) ...[
           Positioned(
             right: 12,
-            bottom: 200,
+            // The between-rounds Ready icon occupies this corner (right 16 /
+            // bottom 168, ~90px tall) — slide the chat toggle above it while
+            // it's visible so the two never overlap (#320).
+            bottom: state.phase == GamePhase.roundEnd ? 268 : 200,
             child: FloatingActionButton.small(
               heroTag: 'game-chat-toggle',
               backgroundColor:
@@ -1050,7 +1053,8 @@ class _OhHellGameScreenState extends ConsumerState<OhHellGameScreen> {
           if (_chatOpen)
             Positioned(
               right: 12,
-              bottom: 250,
+              // Follows the toggle's round-end shift (#320).
+              bottom: state.phase == GamePhase.roundEnd ? 318 : 250,
               width: 290,
               height: 330,
               child: GameChat(
