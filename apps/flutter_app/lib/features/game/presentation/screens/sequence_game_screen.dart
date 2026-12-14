@@ -103,7 +103,6 @@ class _SequenceGameScreenState extends ConsumerState<SequenceGameScreen> {
               children: [
                 // HUD
                 GameHud(
-                  gameName: 'Sequence',
                   socialMode: state.socialMode,
                   isSpectator: _isSpectator,
                   onForfeitTap: () => confirmAndForfeitGame(

@@ -73,7 +73,6 @@ class _ChessGameScreenState extends ConsumerState<ChessGameScreen> {
               children: [
                 // HUD
                 GameHud(
-                  gameName: 'Chess',
                   socialMode: state.socialMode,
                   isSpectator: _isSpectator,
                   onForfeitTap: () => confirmAndForfeitGame(

@@ -60,7 +60,6 @@ class SpadesGameScreen extends ConsumerWidget {
               children: [
                 // HUD
                 GameHud(
-                  gameName: 'Spades',
                   roundNumber: state.roundNumber,
                   trumpInfo: '♠',
                   socialMode: state.socialMode,

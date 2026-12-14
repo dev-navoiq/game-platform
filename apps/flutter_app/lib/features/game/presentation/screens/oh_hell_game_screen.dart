@@ -32,6 +32,7 @@ import '../widgets/emoji_bar.dart';
 import '../widgets/game_chat.dart';
 import '../widgets/game_actions.dart';
 import '../widgets/game_hud.dart';
+import '../widgets/oh_hell_help_menu.dart';
 import '../widgets/oh_hell_round_end_overlay.dart';
 import '../widgets/ranked_game_over_dialog.dart';
 import '../../../../shared/widgets/rewarded_ad_modal.dart';
@@ -685,7 +686,6 @@ class _OhHellGameScreenState extends ConsumerState<OhHellGameScreen> {
               children: [
                 // HUD
                 GameHud(
-                  gameName: 'Oh Hell',
                   // The engine bumps roundNumber at round COMPLETION, so
                   // during the ready screen the raw value already names the
                   // NEXT round. Show the round just played until the next
@@ -695,7 +695,6 @@ class _OhHellGameScreenState extends ConsumerState<OhHellGameScreen> {
                       : state.roundNumber,
                   totalRounds: state.totalRounds,
                   trumpInfo: '♥',
-                  cardsDealt: state.cardsThisRound,
                   socialMode: state.socialMode,
                   isSpectator: isSpectator,
                   roundStatusText: roundStatusText,
@@ -709,6 +708,14 @@ class _OhHellGameScreenState extends ConsumerState<OhHellGameScreen> {
                     context,
                     ref,
                     isSpectator: isSpectator,
+                  ),
+                  // #322: the "…" menu's first real job — scoring help +
+                  // a second door to Report (same sheet as seat long-press).
+                  onMenuTap: () => OhHellHelpMenu.show(
+                    context,
+                    roomId: roomId,
+                    localPlayerId: localPlayerId,
+                    members: members,
                   ),
                 ),
                 const SizedBox(height: 4),

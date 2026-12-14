@@ -59,7 +59,6 @@ class HeartsGameScreen extends ConsumerWidget {
               children: [
                 // HUD
                 GameHud(
-                  gameName: 'Hearts',
                   roundNumber: state.roundNumber,
                   socialMode: state.socialMode,
                   isSpectator: isSpectator,
