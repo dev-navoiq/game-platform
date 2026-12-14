@@ -162,7 +162,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Sign-up failed: $e'),
+          content: Text(_friendlySignUpError(e)),
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 6),
         ),
@@ -170,6 +170,29 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// Plain words instead of raw auth errors (#318 — owner-caught: the
+  /// guest-upgrade path surfaced "error 422" when an email was taken).
+  String _friendlySignUpError(Object e) {
+    if (e is AuthException) {
+      final code = e.code ?? '';
+      final msg = e.message.toLowerCase();
+      if (code == 'email_exists' ||
+          code == 'user_already_exists' ||
+          msg.contains('already been registered') ||
+          msg.contains('already registered')) {
+        return 'This email already has an account. Sign in with it instead, '
+            'or use a different email.';
+      }
+      if (code == 'weak_password' || msg.contains('password')) {
+        return 'That password is too weak — use at least 8 characters.';
+      }
+      if (msg.contains('rate limit') || code == 'over_request_rate_limit') {
+        return 'Too many attempts — wait a minute and try again.';
+      }
+    }
+    return 'Sign-up failed — check your connection and try again.';
   }
 
   Future<void> _signUpWithProvider(OAuthProvider provider) async {
