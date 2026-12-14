@@ -398,7 +398,6 @@ class _BridgeGameScreenState extends ConsumerState<BridgeGameScreen> {
             child: Column(
               children: [
                 GameHud(
-                  gameName: 'Bridge',
                   roundNumber: state.dealNumber,
                   totalRounds: state.totalDeals,
                   trumpInfo: state.contract == null

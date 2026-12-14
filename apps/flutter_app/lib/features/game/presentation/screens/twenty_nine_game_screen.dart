@@ -561,7 +561,6 @@ class _TwentyNineGameScreenState extends ConsumerState<TwentyNineGameScreen> {
               children: [
                 // HUD — trump is shown on its own pill below, not here.
                 GameHud(
-                  gameName: 'Twenty-Nine',
                   roundNumber: state.roundNumber,
                   socialMode: state.socialMode,
                   isSpectator: isSpectator,

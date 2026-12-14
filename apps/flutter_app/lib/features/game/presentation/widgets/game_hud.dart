@@ -10,13 +10,14 @@ import '../../providers/game_provider.dart';
 
 /// Top HUD bar for the game screen.
 ///
-/// Shows game name, round info, social mode indicator, and menu button.
+/// Decluttered per #322: round info + trump + status chip on the left,
+/// conditional badges and the action icons on the right. The game-name
+/// pill and cards-dealt text were removed (decorative); the menu button
+/// renders only when a screen actually wires [onMenuTap].
 class GameHud extends StatelessWidget {
-  final String gameName;
   final int? roundNumber;
   final int? totalRounds;
   final String? trumpInfo;
-  final int? cardsDealt;
   final RoomSocialMode socialMode;
   final bool isSpectator;
   /// Optional phase-dependent status segment appended to the round pill
@@ -39,11 +40,9 @@ class GameHud extends StatelessWidget {
 
   const GameHud({
     super.key,
-    required this.gameName,
     this.roundNumber,
     this.totalRounds,
     this.trumpInfo,
-    this.cardsDealt,
     this.socialMode = RoomSocialMode.full,
     this.isSpectator = false,
     this.roundStatusText,
@@ -60,28 +59,6 @@ class GameHud extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: Row(
         children: [
-          // Game pill
-          GlassContainer(
-            padding: const EdgeInsets.fromLTRB(6, 5, 10, 5),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _GameIconBox(),
-                const SizedBox(width: 5),
-                Text(
-                  gameName,
-                  style: GoogleFonts.poppins(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textDark,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const Spacer(),
-
           // Stream health: when the realtime subscription is reconnecting,
           // the table may be stale — say so instead of impersonating a live
           // view (#186). Consumer-scoped so every game's HUD gets it free.
@@ -148,16 +125,6 @@ class GameHud extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 15,
                         color: AppColors.cardRed,
-                      ),
-                    ),
-                  ],
-                  if (cardsDealt != null) ...[
-                    const SizedBox(width: 5),
-                    Text(
-                      '$cardsDealt cards',
-                      style: GoogleFonts.inter(
-                        fontSize: 10,
-                        color: AppColors.textMuted,
                       ),
                     ),
                   ],
@@ -255,7 +222,9 @@ class GameHud extends StatelessWidget {
             const SizedBox(width: 6),
           ],
 
-          // Menu button
+          // Menu button — only when the screen wires a real menu (#322);
+          // it rendered dead on every screen before.
+          if (onMenuTap != null)
           GestureDetector(
             onTap: onMenuTap,
             child: GlassContainer(
@@ -273,25 +242,6 @@ class GameHud extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _GameIconBox extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 24,
-      height: 24,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.accent, AppColors.accentSoft],
-        ),
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: const Center(
-        child: Text('🃏', style: TextStyle(fontSize: 13)),
       ),
     );
   }

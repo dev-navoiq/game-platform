@@ -164,7 +164,6 @@ class _LudoGameScreenState extends ConsumerState<LudoGameScreen> {
   }
 
   Widget _hud(LudoState state) => GameHud(
-        gameName: 'Ludo',
         socialMode: state.socialMode,
         isSpectator: _isSpectator,
         onForfeitTap: () =>
