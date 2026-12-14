@@ -37,6 +37,7 @@ class Friendship extends Equatable {
       userId: json['user_id'] as String,
       friendId: json['friend_id'] as String,
       status: FriendshipStatus.values.byName(statusStr),
+      friendName: json['friend_name'] as String?,
       createdAt: DateTime.parse(json['created_at'] as String),
       updatedAt: json['updated_at'] != null
           ? DateTime.parse(json['updated_at'] as String)
