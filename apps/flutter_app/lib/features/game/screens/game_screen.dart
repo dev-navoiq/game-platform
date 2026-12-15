@@ -81,6 +81,29 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       }
       notifier.subscribeToGame(roomId: widget.roomId);
 
+      // #332: before the heavy snapshot, grab JUST the game type with a cheap
+      // single-column read + fast retries. That's all the buffered state needs
+      // to deserialize and render the table — so a weak network that can't
+      // finish the full embedded-join snapshot in time no longer dead-ends at
+      // "Failed to load". Seat identities still come from the snapshot below.
+      if (gameType == null) {
+        for (var i = 0; i < 5 && mounted; i++) {
+          try {
+            final t = await ref
+                .read(supabaseServiceProvider)
+                .fetchGameType(roomId: widget.roomId)
+                .timeout(const Duration(seconds: 4));
+            if (t != null) {
+              gameType = t;
+              if (mounted) ref.read(gameTypeProvider.notifier).state = t;
+              notifier.setGameType(t);
+              break;
+            }
+          } catch (_) {/* retry */}
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+      }
+
       // Always self-serve the room snapshot on /game/ entry. It carries both
       // the game type (needed on cold navigation — tournament "Play now",
       // push tap, deep link) and the seat identities. The member seed must
@@ -104,7 +127,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
             ref.read(activeTournamentIdProvider.notifier).state =
                 snap.tournamentId;
           }
-          notifier.setGameType(gameType!);
+          notifier.setGameType(gameType);
           break;
         } catch (_) {
           if (!mounted) break;

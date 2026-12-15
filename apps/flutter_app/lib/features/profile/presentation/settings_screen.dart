@@ -129,6 +129,16 @@ class SettingsScreen extends ConsumerWidget {
           // App version & update status
           _UpdateStatusTile(),
 
+          // Sign out (#333 — previously the ONLY way to leave an account was
+          // Delete Account). Guests are warned that signing out strands
+          // their progress unless they register.
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.logout),
+            title: const Text('Sign out'),
+            onTap: () => _confirmSignOut(context, ref),
+          ),
+
           // Danger zone — account deletion (App Store 5.1.1(v), #270).
           const Divider(),
           ListTile(
@@ -216,6 +226,47 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _confirmSignOut(BuildContext context, WidgetRef ref) {
+    final isGuest =
+        ref.read(supabaseProvider).auth.currentUser?.isAnonymous ?? false;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: Text(isGuest
+            ? "You're playing as a guest. Signing out loses this progress "
+                'unless you register first (Save your progress).'
+            : 'You can sign back in anytime with your email or social login.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          if (isGuest)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                context.push(AppRoutes.register);
+              },
+              child: const Text('Register'),
+            ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: isGuest ? Colors.red : null,
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await ref.read(supabaseProvider).auth.signOut();
+              ref.read(isLoggedInProvider.notifier).state = false;
+              if (context.mounted) context.go(AppRoutes.login);
+            },
+            child: Text(isGuest ? 'Sign out anyway' : 'Sign out'),
+          ),
+        ],
       ),
     );
   }
