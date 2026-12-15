@@ -71,21 +71,30 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
       final notifier = ref.read(gameStateProvider.notifier);
       var gameType = ref.read(gameTypeProvider);
+      // #331: subscribe BEFORE the room snapshot. On slow networks the
+      // snapshot (even with retries) can outlive the 15s load timeout; the
+      // stream is what actually carries the game. Any state that arrives
+      // before the type is known is buffered by the notifier and replayed
+      // the moment setGameType lands.
+      if (gameType != null) {
+        notifier.setGameType(gameType);
+      }
+      notifier.subscribeToGame(roomId: widget.roomId);
+
       // Always self-serve the room snapshot on /game/ entry. It carries both
       // the game type (needed on cold navigation — tournament "Play now",
       // push tap, deep link) and the seat identities. The member seed must
       // NOT be conditional on gameType: a stale non-null type (semifinal →
       // final re-entry, stacked push routes) used to skip it, leaving the
-      // real human opponent rendered as "Bot 1" (#169).
-      // Retry the snapshot (#327): on a cold navigation (invite accept,
-      // Resume card, push tap) gameType comes ONLY from here — one transient
-      // network blip used to leave it null forever, every later state update
-      // was discarded, and the screen dead-ended at 'Failed to load game'.
+      // real human opponent rendered as "Bot 1" (#169). Retried (#327), and
+      // each attempt is individually bounded so a TCP stall can't eat the
+      // whole retry budget.
       for (var attempt = 0; attempt < 4; attempt++) {
         try {
           final snap = await ref
               .read(supabaseServiceProvider)
-              .fetchRoomSnapshot(roomId: widget.roomId);
+              .fetchRoomSnapshot(roomId: widget.roomId)
+              .timeout(const Duration(seconds: 6));
           gameType ??= snap.gameType;
           if (mounted) {
             ref.read(gameTypeProvider.notifier).state = gameType;
@@ -95,21 +104,16 @@ class _GameScreenState extends ConsumerState<GameScreen> {
             ref.read(activeTournamentIdProvider.notifier).state =
                 snap.tournamentId;
           }
+          notifier.setGameType(gameType!);
           break;
         } catch (_) {
-          // If gameType was already known (lobby flow seeded it) we can
-          // still play; on a cold nav, retry — the timeout screen's Try
-          // Again covers the pathological case.
-          if (!mounted || gameType != null) break;
+          if (!mounted) break;
+          if (gameType != null) break; // members missed; type already known
           await Future<void>.delayed(const Duration(seconds: 2));
         }
       }
-      if (!mounted) return;
-      if (gameType != null) {
-        notifier.setGameType(gameType);
-      }
-      notifier.subscribeToGame(roomId: widget.roomId);
 
+      if (!mounted) return;
       // Start bot move controller
       ref.read(botMoveControllerProvider).startWatching(roomId: widget.roomId);
     });
