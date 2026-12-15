@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../core/services/session_restore_guard.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/config/env_config.dart';
@@ -37,9 +39,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _navigated = false;
   StreamSubscription<AuthState>? _authSub;
 
+  /// #329: while true, the form is replaced by a "Restoring your profile…"
+  /// view so a slow session restore can never be overwritten by a fresh
+  /// guest tap (that stranded three wallets before it was caught).
+  bool _restoringSession = false;
+  bool _restoreFailedUnreachable = false;
+
   @override
   void initState() {
     super.initState();
+    _guardStoredSession();
     _prefillRememberedEmail();
     // OAuth (and password-recovery links) complete out-of-band: the browser
     // deep-links back and supabase_flutter emits the event here. Guarded for
@@ -56,6 +65,43 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
+  }
+
+  Future<void> _guardStoredSession() async {
+    bool stored;
+    try {
+      stored = await SessionRestoreGuard.hasStoredSession();
+    } catch (_) {
+      stored = false;
+    }
+    if (!stored || !mounted) return;
+    setState(() {
+      _restoringSession = true;
+      _restoreFailedUnreachable = false;
+    });
+    final result = await SessionRestoreGuard.attemptRestore();
+    if (!mounted) return;
+    switch (result) {
+      case SessionRestoreResult.restored:
+        await _completeSignIn(null);
+      case SessionRestoreResult.noStoredSession:
+      case SessionRestoreResult.invalid:
+        // Definitive: fall through to the normal login form. For a dead
+        // guest session there is nothing to recover — say so honestly.
+        setState(() => _restoringSession = false);
+        if (result == SessionRestoreResult.invalid) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                "Your previous session couldn't be restored. If it was a "
+                'guest profile, its progress is tied to that session.'),
+            duration: Duration(seconds: 6),
+          ));
+        }
+      case SessionRestoreResult.unreachable:
+        // The old session is probably still good — don't let a guest tap
+        // destroy it. Keep the form hidden behind an explicit choice.
+        setState(() => _restoreFailedUnreachable = true);
+    }
   }
 
   Future<void> _prefillRememberedEmail() async {
@@ -403,6 +449,71 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final isIos = defaultTargetPlatform == TargetPlatform.iOS ||
         defaultTargetPlatform == TargetPlatform.macOS;
+
+    // #329: a stored session is being restored (or the server is briefly
+    // unreachable). Showing the form here invites a guest tap that would
+    // overwrite — and permanently strand — the previous profile.
+    if (_restoringSession) {
+      return Scaffold(
+        backgroundColor: AppColors.feltDark,
+        body: FeltBackground(
+          showAmbientGlow: true,
+          child: SafeArea(
+            child: Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (!_restoreFailedUnreachable) ...[
+                    const CircularProgressIndicator(color: AppColors.accent),
+                    const SizedBox(height: 20),
+                    const Text(
+                      'Restoring your profile…',
+                      style:
+                          TextStyle(color: AppColors.textOnFelt, fontSize: 16),
+                    ),
+                  ] else ...[
+                    const Icon(Icons.wifi_off,
+                        size: 48, color: AppColors.textMuted),
+                    const SizedBox(height: 16),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 40),
+                      child: Text(
+                        "Couldn't reach the server to restore your "
+                        'profile. Your progress is safe — check your '
+                        'connection and try again.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: AppColors.textOnFelt, fontSize: 14),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    ElevatedButton(
+                      key: const Key('session-restore-retry'),
+                      onPressed: _guardStoredSession,
+                      child: const Text('Try Again'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      key: const Key('session-restore-abandon'),
+                      onPressed: () => setState(() {
+                        _restoringSession = false;
+                        _restoreFailedUnreachable = false;
+                      }),
+                      child: const Text(
+                        'Sign in differently (previous guest progress '
+                        'may be lost)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.textMuted),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: AppColors.feltDark,
