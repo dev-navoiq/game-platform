@@ -66,9 +66,21 @@ class GameNotifier extends StateNotifier<GameState?> {
     _localSession = session;
   }
 
+  /// Raw state_data that arrived before the game type was known (#331):
+  /// on slow networks the room-snapshot fetch can lag the subscription, and
+  /// dropping those updates left the screen on 'Failed to load' even though
+  /// the data was already here. Replayed by [setGameType].
+  Map<String, dynamic>? _pendingStateData;
+
   /// Set the active game type for state deserialization.
   void setGameType(String gameType) {
     _gameType = gameType;
+    final pending = _pendingStateData;
+    if (pending != null) {
+      _pendingStateData = null;
+      final newState = deserializeGameState(gameType, pending);
+      if (newState != null) _applyAuthoritative(newState);
+    }
   }
 
   /// Subscribe to real-time game state updates for a room.
@@ -88,10 +100,14 @@ class GameNotifier extends StateNotifier<GameState?> {
       roomId: roomId,
       onUpdate: (data) {
         print('[GameNotifier] onUpdate received: gameType=$_gameType, dataKeys=${(data as Map).keys.toList()}');
-        if (_gameType == null) return;
         final stateData = data['state_data'] as Map<String, dynamic>?;
         if (stateData == null) {
           print('[GameNotifier] state_data is null');
+          return;
+        }
+        if (_gameType == null) {
+          // Buffer instead of dropping (#331) — setGameType replays it.
+          _pendingStateData = stateData;
           return;
         }
         final newState = deserializeGameState(_gameType!, stateData);
