@@ -120,7 +120,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       ref.read(botMoveControllerProvider).startWatching(roomId: widget.roomId);
     });
     _timeoutTimer?.cancel();
-    _timeoutTimer = Timer(const Duration(seconds: 15), () {
+    // 30s (was 15s): the initial-state priming (#336) retries every 2s on a
+    // flaky link; give it room to land before declaring failure.
+    _timeoutTimer = Timer(const Duration(seconds: 30), () {
       if (mounted && ref.read(gameStateProvider) == null) {
         setState(() => _timedOut = true);
       }
@@ -189,9 +191,17 @@ class _GameScreenState extends ConsumerState<GameScreen> {
             key: const Key('game-error'),
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.error_outline, size: 64, color: Colors.red),
+              const Icon(Icons.wifi_tethering_error,
+                  size: 64, color: AppColors.accent),
               const SizedBox(height: 16),
-              const Text('Failed to load game'),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 40),
+                child: Text(
+                  "Couldn't reach the table — the connection looks slow. "
+                  'Your game is safe; tap to try again.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
               const SizedBox(height: 16),
               ElevatedButton(
                 key: const Key('game-error-retry'),
