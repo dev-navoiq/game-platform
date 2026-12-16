@@ -200,19 +200,6 @@ class SupabaseService {
   /// One-shot reconciliation: pulls room metadata + roster and stitches
   /// humans (room_players) + bots (game_rooms.config.bots) into a single
   /// ordered member list.
-  /// Just the room's game type — a single-column read, far lighter than
-  /// [fetchRoomSnapshot]'s embedded-profile join. On a weak network this
-  /// wins the load race so the table can render from the buffered state
-  /// while the full snapshot (seat identities) follows (#332).
-  Future<String?> fetchGameType({required String roomId}) async {
-    final row = await _client
-        .from('game_rooms')
-        .select('game_type')
-        .eq('id', roomId)
-        .maybeSingle();
-    return row?['game_type'] as String?;
-  }
-
   Future<RoomSnapshot> fetchRoomSnapshot({required String roomId}) async {
     final room = await _client
         .from('game_rooms')

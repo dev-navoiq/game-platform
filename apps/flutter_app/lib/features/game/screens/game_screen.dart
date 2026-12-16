@@ -70,55 +70,32 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       ref.read(currentRoomIdProvider.notifier).state = widget.roomId;
 
       final notifier = ref.read(gameStateProvider.notifier);
-      var gameType = ref.read(gameTypeProvider);
-      // #331: subscribe BEFORE the room snapshot. On slow networks the
-      // snapshot (even with retries) can outlive the 15s load timeout; the
-      // stream is what actually carries the game. Any state that arrives
-      // before the type is known is buffered by the notifier and replayed
-      // the moment setGameType lands.
-      if (gameType != null) {
-        notifier.setGameType(gameType);
-      }
+      // #332: the table must render the moment game STATE arrives (a fast,
+      // lightweight read inside subscribeToGameState). Previously, on a cold
+      // entry the state was held unrendered until the heavier game-TYPE reads
+      // resolved — on a slow link those lagged past the 15s timeout and the
+      // screen died at "Failed to load" even though the state was in hand.
+      // Launch is Oh-Hell-only, so default the type instantly (zero network);
+      // the snapshot below still overrides it for correctness if multi-game
+      // ever ships. This removes the type reads from the render critical path.
+      var gameType = ref.read(gameTypeProvider) ?? 'oh_hell';
+      notifier.setGameType(gameType);
       notifier.subscribeToGame(roomId: widget.roomId);
 
-      // #332: before the heavy snapshot, grab JUST the game type with a cheap
-      // single-column read + fast retries. That's all the buffered state needs
-      // to deserialize and render the table — so a weak network that can't
-      // finish the full embedded-join snapshot in time no longer dead-ends at
-      // "Failed to load". Seat identities still come from the snapshot below.
-      if (gameType == null) {
-        for (var i = 0; i < 5 && mounted; i++) {
-          try {
-            final t = await ref
-                .read(supabaseServiceProvider)
-                .fetchGameType(roomId: widget.roomId)
-                .timeout(const Duration(seconds: 4));
-            if (t != null) {
-              gameType = t;
-              if (mounted) ref.read(gameTypeProvider.notifier).state = t;
-              notifier.setGameType(t);
-              break;
-            }
-          } catch (_) {/* retry */}
-          await Future<void>.delayed(const Duration(seconds: 1));
-        }
-      }
-
-      // Always self-serve the room snapshot on /game/ entry. It carries both
-      // the game type (needed on cold navigation — tournament "Play now",
-      // push tap, deep link) and the seat identities. The member seed must
-      // NOT be conditional on gameType: a stale non-null type (semifinal →
-      // final re-entry, stacked push routes) used to skip it, leaving the
-      // real human opponent rendered as "Bot 1" (#169). Retried (#327), and
-      // each attempt is individually bounded so a TCP stall can't eat the
-      // whole retry budget.
+      // Room snapshot: seat identities (names/avatars) + the authoritative
+      // game type. Best-effort and OFF the render path — the table is already
+      // showing from the state stream; this just fills in opponent names
+      // (without it, a real human opponent rendered as "Bot 1" — #169) and,
+      // for a future multi-game build, corrects the defaulted type. Retried
+      // (#327); each attempt individually bounded so a TCP stall can't eat
+      // the whole budget.
       for (var attempt = 0; attempt < 4; attempt++) {
         try {
           final snap = await ref
               .read(supabaseServiceProvider)
               .fetchRoomSnapshot(roomId: widget.roomId)
               .timeout(const Duration(seconds: 6));
-          gameType ??= snap.gameType;
+          gameType = snap.gameType;
           if (mounted) {
             ref.read(gameTypeProvider.notifier).state = gameType;
             ref.read(roomMembersProvider.notifier).state = {
@@ -131,7 +108,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
           break;
         } catch (_) {
           if (!mounted) break;
-          if (gameType != null) break; // members missed; type already known
+          // Type is already defaulted and the table renders from the stream;
+          // a missed snapshot only costs opponent names, so retry a few
+          // times then give up quietly rather than blocking.
           await Future<void>.delayed(const Duration(seconds: 2));
         }
       }
