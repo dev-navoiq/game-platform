@@ -1,6 +1,12 @@
 import 'package:game_core/game_core.dart';
 
 /// Immutable game state for Oh Hell.
+/// Supabase realtime payloads (and our client-side hand merge) can hand us
+/// nested maps typed `Map<dynamic, dynamic>`; a plain `as Map<String, dynamic>`
+/// then throws (#339, the joiner load crash). Normalize defensively.
+Map<String, dynamic>? _strMap(dynamic v) =>
+    v == null ? null : Map<String, dynamic>.from(v as Map);
+
 class OhHellState extends GameState {
   @override
   final GamePhase phase;
@@ -204,16 +210,16 @@ class OhHellState extends GameState {
       playerOrder: List<String>.from(json['playerOrder'] as List),
       dealerIndex: json['dealerIndex'] as int,
       // Redacted states may omit hands entirely (#273).
-      hands: ((json['hands'] as Map<String, dynamic>?) ?? const {}).map(
+      hands: (_strMap(json['hands']) ?? const {}).map(
         (k, v) => MapEntry(k, Hand.fromJson(v as List)),
       ),
-      handCounts: (json['handCounts'] as Map<String, dynamic>?)
+      handCounts: _strMap(json['handCounts'])
               ?.map((k, v) => MapEntry(k, (v as num).toInt())) ??
           const {},
       lastCompletedTrick: CompletedTrick.fromJson(
-          json['lastCompletedTrick'] as Map<String, dynamic>?),
+          _strMap(json['lastCompletedTrick'])),
       currentTrick: (json['currentTrick'] as List?)
-              ?.map((c) => TrickCard.fromJson(c as Map<String, dynamic>))
+              ?.map((c) => TrickCard.fromJson(Map<String, dynamic>.from(c as Map)))
               .toList() ??
           const [],
       cardsThisRound: json['cardsThisRound'] as int,
@@ -222,17 +228,17 @@ class OhHellState extends GameState {
       roundSequence: (json['roundSequence'] as List?)
           ?.map((e) => (e as num).toInt())
           .toList(),
-      bids: (json['bids'] as Map<String, dynamic>?)
+      bids: _strMap(json['bids'])
               ?.map((k, v) => MapEntry(k, v as int)) ??
           const {},
-      tricksWon: (json['tricksWon'] as Map<String, dynamic>?)
+      tricksWon: _strMap(json['tricksWon'])
               ?.map((k, v) => MapEntry(k, v as int)) ??
           const {},
-      scores: (json['scores'] as Map<String, dynamic>?)
+      scores: _strMap(json['scores'])
               ?.map((k, v) => MapEntry(k, v as int)) ??
           const {},
       roundHistory: (json['roundHistory'] as List?)
-              ?.map((e) => (e as Map<String, dynamic>)
+              ?.map((e) => Map<String, dynamic>.from(e as Map)
                   .map((k, v) => MapEntry(k, v as int)))
               .toList() ??
           const [],

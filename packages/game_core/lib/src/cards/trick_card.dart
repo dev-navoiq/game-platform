@@ -28,7 +28,7 @@ class TrickCard extends Equatable {
 
   factory TrickCard.fromJson(Map<String, dynamic> json) => TrickCard(
         playerId: json['playerId'] as String,
-        card: PlayingCard.fromJson(json['card'] as Map<String, dynamic>),
+        card: PlayingCard.fromJson(Map<String, dynamic>.from(json['card'] as Map)),
         seatIndex: json['seatIndex'] as int,
       );
 }

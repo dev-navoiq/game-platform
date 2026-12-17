@@ -32,7 +32,7 @@ class CompletedTrick extends Equatable {
     if (winnerId == null) return null;
     return CompletedTrick(
       cards: (json['cards'] as List?)
-              ?.map((c) => TrickCard.fromJson(c as Map<String, dynamic>))
+              ?.map((c) => TrickCard.fromJson(Map<String, dynamic>.from(c as Map)))
               .toList() ??
           const [],
       winnerId: winnerId,

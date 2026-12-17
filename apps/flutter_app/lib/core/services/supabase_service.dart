@@ -344,10 +344,16 @@ class SupabaseService {
       }
       final mergedState = Map<String, dynamic>.from(stateData);
       final publicHands = mergedState['hands'];
-      mergedState['hands'] = {
-        if (publicHands is Map) ...publicHands,
-        ...handsByPlayer,
-      };
+      // Build an explicitly-typed Map<String,dynamic> (#339): spreading the
+      // `dynamic` publicHands into a literal made Dart infer
+      // Map<dynamic,dynamic>, which then threw in OhHellState.fromJson's
+      // `as Map<String,dynamic>` cast — breaking the load for every joiner.
+      final mergedHands = <String, dynamic>{};
+      if (publicHands is Map) {
+        publicHands.forEach((k, v) => mergedHands['$k'] = v);
+      }
+      mergedHands.addAll(handsByPlayer);
+      mergedState['hands'] = mergedHands;
       onUpdate({...row, 'state_data': mergedState});
     }
 
