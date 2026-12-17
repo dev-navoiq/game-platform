@@ -9,6 +9,42 @@ final supabaseServiceProvider = Provider<SupabaseService>((ref) {
   return SupabaseService(Supabase.instance.client);
 });
 
+/// Merge the public `hands` projection with the locally-cached per-player
+/// private hands for a game-state row, returning a Map<String,dynamic> safe
+/// for the game engine's `fromJson`.
+///
+/// Two subtleties this guards, both learned the hard way:
+///  - #339: keys are rebuilt as String. Realtime delivers nested jsonb as
+///    Map<dynamic,dynamic>, and spreading a `dynamic` map made Dart infer
+///    Map<dynamic,dynamic>, which then threw in OhHellState.fromJson's
+///    `as Map<String,dynamic>` cast — breaking the load for every joiner.
+///  - #342: a private hand is injected only when its size agrees with the
+///    public [handCounts] for that player. The server writes game_states
+///    BEFORE player_hands (validate-move), so a public update can land while
+///    a cached hand is a move behind — injecting that stale (larger) hand
+///    flashed a wrong card count until the hand row caught up. On a mismatch
+///    the player is left count-only (handCounts drives the UI, so the number
+///    is right and no wrong cards show) until the fresh hand arrives.
+Map<String, dynamic> mergeHandsRespectingCounts(
+  dynamic publicHands,
+  Map<String, dynamic> privateHands,
+  dynamic handCounts,
+) {
+  final merged = <String, dynamic>{};
+  if (publicHands is Map) {
+    publicHands.forEach((k, v) => merged['$k'] = v);
+  }
+  privateHands.forEach((pid, hand) {
+    final expected = handCounts is Map ? handCounts[pid] : null;
+    final actual = hand is List ? hand.length : null;
+    if (expected is int && actual != null && expected != actual) {
+      return; // stale — skip; render count-only for this player
+    }
+    merged[pid] = hand;
+  });
+  return merged;
+}
+
 /// Handle for a self-healing game-state subscription (see
 /// [SupabaseService.subscribeToGameState]). Cancel to stop the stream,
 /// reconnect attempts, and the staleness watchdog together.
@@ -343,17 +379,11 @@ class SupabaseService {
         return;
       }
       final mergedState = Map<String, dynamic>.from(stateData);
-      final publicHands = mergedState['hands'];
-      // Build an explicitly-typed Map<String,dynamic> (#339): spreading the
-      // `dynamic` publicHands into a literal made Dart infer
-      // Map<dynamic,dynamic>, which then threw in OhHellState.fromJson's
-      // `as Map<String,dynamic>` cast — breaking the load for every joiner.
-      final mergedHands = <String, dynamic>{};
-      if (publicHands is Map) {
-        publicHands.forEach((k, v) => mergedHands['$k'] = v);
-      }
-      mergedHands.addAll(handsByPlayer);
-      mergedState['hands'] = mergedHands;
+      mergedState['hands'] = mergeHandsRespectingCounts(
+        mergedState['hands'],
+        handsByPlayer,
+        mergedState['handCounts'],
+      );
       onUpdate({...row, 'state_data': mergedState});
     }
 
@@ -387,18 +417,29 @@ class SupabaseService {
     // At a new deal the public row (round N+1) can land a beat before the
     // hand rows: rather than show last round's cards, refetch briefly.
     void checkHandFreshness() {
+      if (publicRow == null || handsByPlayer.isEmpty) return;
       final stateRound = publicRow?['round'] as int?;
-      if (stateRound == null || handsByPlayer.isEmpty) return;
-      final stale =
+      final roundStale = stateRound != null &&
           roundByPlayer.values.any((r) => r < stateRound);
-      if (!stale) {
+      // #342: also stale when a cached hand's size disagrees with the public
+      // handCounts (the mid-round, same-round case the round check misses) —
+      // refetch so the fresh cards land fast and the count-only gap is brief.
+      final stateData = publicRow?['state_data'];
+      final counts = stateData is Map ? stateData['handCounts'] : null;
+      final countStale = counts is Map &&
+          handsByPlayer.entries.any((e) {
+            final expected = counts[e.key];
+            final actual = e.value is List ? (e.value as List).length : null;
+            return expected is int && actual != null && expected != actual;
+          });
+      if (!roundStale && !countStale) {
         handsRefetchesLeft = 0;
         return;
       }
       if (handle._handsRefetchTimer != null) return;
       if (handsRefetchesLeft <= 0) handsRefetchesLeft = 4;
       handle._handsRefetchTimer =
-          Timer(const Duration(milliseconds: 350), () {
+          Timer(const Duration(milliseconds: 150), () {
         handle._handsRefetchTimer = null;
         handsRefetchesLeft--;
         if (handle._disposed || handsRefetchesLeft < 0) return;
