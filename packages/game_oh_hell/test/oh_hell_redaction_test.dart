@@ -7,6 +7,7 @@ import 'package:game_core/game_core.dart';
 import 'package:game_oh_hell/game_oh_hell.dart';
 
 void main() {
+  _rca339();
   const playerIds = ['p1', 'p2', 'p3', 'p4'];
   final rules = OhHellRules();
 
@@ -134,6 +135,44 @@ void main() {
       );
       final parsed = OhHellState.fromJson(state.toJson());
       expect(parsed.lastCompletedTrick, state.lastCompletedTrick);
+    });
+  });
+}
+
+void _rca339() {
+  group('#339 — fromJson tolerates Map<dynamic,dynamic> (realtime/merge payloads)', () {
+    test('nested dynamic-typed maps do not throw', () {
+      const pid = 'p1';
+      // Mimic what the provider hands fromJson: top-level Map<String,dynamic>
+      // but nested maps typed Map<dynamic,dynamic> (as the hand-merge and
+      // realtime payloads produce).
+      final dynHands = <dynamic, dynamic>{
+        pid: [
+          {'suit': 'hearts', 'rank': 'ace'},
+        ],
+      };
+      final json = <String, dynamic>{
+        'phase': 'playing',
+        'currentPlayerId': pid,
+        'turnNumber': 1,
+        'roundNumber': 1,
+        'playerOrder': ['p1', 'p2'],
+        'dealerIndex': 0,
+        'hands': dynHands, // Map<dynamic,dynamic> — the #339 crasher
+        'handCounts': <dynamic, dynamic>{'p1': 1, 'p2': 1},
+        'currentTrick': <dynamic>[],
+        'cardsThisRound': 1,
+        'totalRounds': 25,
+        'bids': <dynamic, dynamic>{'p1': 1},
+        'tricksWon': <dynamic, dynamic>{'p1': 0},
+        'scores': <dynamic, dynamic>{'p1': 0},
+        'roundHistory': <dynamic>[],
+        'socialMode': 'full',
+      };
+      expect(() => OhHellState.fromJson(json), returnsNormally);
+      final s = OhHellState.fromJson(json);
+      expect(s.hands['p1']!.cards.length, 1);
+      expect(s.handCounts['p2'], 1);
     });
   });
 }

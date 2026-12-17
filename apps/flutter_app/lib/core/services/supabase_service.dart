@@ -344,10 +344,16 @@ class SupabaseService {
       }
       final mergedState = Map<String, dynamic>.from(stateData);
       final publicHands = mergedState['hands'];
-      mergedState['hands'] = {
-        if (publicHands is Map) ...publicHands,
-        ...handsByPlayer,
-      };
+      // Build an explicitly-typed Map<String,dynamic> (#339): spreading the
+      // `dynamic` publicHands into a literal made Dart infer
+      // Map<dynamic,dynamic>, which then threw in OhHellState.fromJson's
+      // `as Map<String,dynamic>` cast — breaking the load for every joiner.
+      final mergedHands = <String, dynamic>{};
+      if (publicHands is Map) {
+        publicHands.forEach((k, v) => mergedHands['$k'] = v);
+      }
+      mergedHands.addAll(handsByPlayer);
+      mergedState['hands'] = mergedHands;
       onUpdate({...row, 'state_data': mergedState});
     }
 
@@ -403,40 +409,23 @@ class SupabaseService {
     // One-shot catch-up read. Run on every (re)connect and by the watchdog:
     // realtime rows missed while the socket was down are unrecoverable from
     // the stream itself, so the current row is the source of truth.
-    var gotFirstState = false;
     Future<void> fetchCurrent() async {
       try {
         final rows = await _client
             .from('game_states')
             .select()
             .eq('room_id', roomId)
-            .limit(1)
-            .timeout(const Duration(seconds: 6));
+            .limit(1);
         if (!handle._disposed && rows.isNotEmpty) {
-          gotFirstState = true;
           onHealth?.call(true);
           publicRow = Map<String, dynamic>.from(rows.first);
           emitMerged();
           checkHandFreshness();
         }
       } catch (_) {
-        // Transient REST failure — the fast-retry loop / watchdog try again.
+        // Transient REST failure — the watchdog will try again.
       }
       await fetchHands();
-    }
-
-    // #336: the realtime stream only pushes FUTURE changes, so a table that
-    // is sitting paused (e.g. bidding) renders solely from this initial
-    // catch-up fetch. On a flaky connection one dropped fetch left the
-    // screen blank until the 10s watchdog — often past the load timeout,
-    // showing "Failed to load" though the data was there. Retry hard (every
-    // 2s) until the first state lands, for the first ~30s.
-    Future<void> primeInitialState() async {
-      for (var i = 0; i < 15 && !gotFirstState && !handle._disposed; i++) {
-        await fetchCurrent();
-        if (gotFirstState || handle._disposed) return;
-        await Future<void>.delayed(const Duration(seconds: 2));
-      }
     }
 
     late void Function() connect;
@@ -497,9 +486,6 @@ class SupabaseService {
     };
 
     connect();
-    // #336: aggressively prime the first state so a flaky link still renders
-    // the table quickly (replaces relying on a single on-connect fetch).
-    unawaited(primeInitialState());
     // Watchdog: some socket deaths emit neither error nor done — the stream
     // just goes quiet. A slow poll guarantees the table can never stay stale
     // for more than ~25s no matter how the channel died.
