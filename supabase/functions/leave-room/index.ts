@@ -39,7 +39,7 @@ serve(async (req) => {
       .from('game_rooms')
       .select(
         'id, status, current_host_id, created_by, max_players, config, ' +
-          'auto_bot_difficulty',
+          'auto_bot_difficulty, game_type, code',
       )
       .eq('id', body.room_id)
       .single();
@@ -65,6 +65,9 @@ serve(async (req) => {
     const liveHostId = room.current_host_id ?? room.created_by;
     const wasHost = liveHostId === user.id;
     const isPlayingGame = room.status === 'playing';
+    // True once we park the caller's seat for rejoin (live game, substitute
+    // bot attached). Drives whether Phase D keeps a resumable current_activity.
+    let parkedForRejoin = false;
 
     // ── Tournament match: forfeit to the opponent (no bot substitution) ──
     // Competitive integrity — a disconnect hands the match to the opponent
@@ -155,6 +158,8 @@ serve(async (req) => {
           .eq('room_id', room.id)
           .eq('user_id', user.id);
       }
+
+      parkedForRejoin = true;
     }
 
     // ── Phase B: host transfer (if caller was the live host) ─────────────
@@ -224,10 +229,27 @@ serve(async (req) => {
       roomAbandoned = true;
     }
 
-    // ── Phase D: clear caller's current_activity ─────────────────────────
+    // ── Phase D: update caller's current_activity ────────────────────────
+    // When we parked the caller's slot for rejoin (live game, substitute bot
+    // driving the seat), keep a resumable pointer so the Home "Resume Game"
+    // card can route them back in. Nulling it unconditionally here used to
+    // strand a forfeited player out of a game they could still rejoin: the
+    // seat stayed parked server-side but the only UI entry point vanished.
+    // Otherwise (lobby exit, spectator, abandoned room) clear it.
+    const resumeActivity =
+      parkedForRejoin && !roomAbandoned
+        ? {
+            type: 'in_game',
+            game_type: (room as { game_type?: string }).game_type,
+            room_id: room.id,
+            room_code: (room as { code?: string }).code,
+            spectatable: true,
+            joinable: false,
+          }
+        : null;
     await admin
       .from('profiles')
-      .update({ current_activity: null })
+      .update({ current_activity: resumeActivity })
       .eq('id', user.id);
 
     return jsonResponse({
